@@ -204,8 +204,18 @@ export async function openGoogleSpreadsheetPicker(
   const config = await getEffectiveGoogleConfig();
   const state = generateNonce(16);
   const extId = chrome.runtime?.id;
+  const bridgeUrlWithCacheKey = (() => {
+    try {
+      const u = new URL(config.pickerBridgeUrl);
+      u.searchParams.set('v', '2');
+      return u.toString();
+    } catch {
+      return config.pickerBridgeUrl;
+    }
+  })();
+
   const pickerUrl = buildPickerBridgeUrl({
-    bridgeBaseUrl: config.pickerBridgeUrl,
+    bridgeBaseUrl: bridgeUrlWithCacheKey,
     accessToken,
     apiKey: config.apiKey,
     appId: config.appId,
