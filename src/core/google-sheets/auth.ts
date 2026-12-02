@@ -158,6 +158,21 @@ async function fetchDriveUserProfile(
   }
 }
 
+async function focusExistingAuthPopup(): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.windows?.getAll || !chrome.windows?.update) {
+    return;
+  }
+  try {
+    const windows = await chrome.windows.getAll({ windowTypes: ['popup'] });
+    const latestPopup = windows[windows.length - 1];
+    if (latestPopup?.id !== undefined) {
+      await chrome.windows.update(latestPopup.id, { focused: true });
+    }
+  } catch {
+    // Best-effort focus only
+  }
+}
+
 async function launchWebAuthFlowAsync(options: {
   url: string;
   interactive: boolean;
@@ -174,12 +189,23 @@ async function launchWebAuthFlowAsync(options: {
       const lastErr = chrome.runtime.lastError;
       if (lastErr) {
         const msg = lastErr.message || 'OAuth flow failed';
+        const lower = msg.toLowerCase();
         if (
-          msg.toLowerCase().includes('canceled') ||
-          msg.toLowerCase().includes('cancelled') ||
-          msg.toLowerCase().includes('user did not approve')
+          lower.includes('canceled') ||
+          lower.includes('cancelled') ||
+          lower.includes('user did not approve')
         ) {
           reject(new GoogleAuthError('CANCELLED', 'Google sign-in was cancelled.'));
+          return;
+        }
+        if (lower.includes('only one web auth flow')) {
+          void focusExistingAuthPopup();
+          reject(
+            new GoogleAuthError(
+              'OAUTH_ERROR',
+              'A Google Sign-In popup is already open. Complete or close that window, then try again.',
+            ),
+          );
           return;
         }
         reject(new GoogleAuthError('OAUTH_ERROR', msg));
@@ -194,7 +220,10 @@ async function launchWebAuthFlowAsync(options: {
   });
 }
 
-export async function signInWithGoogle(options?: {
+let inFlightInteractiveSignIn: Promise<GoogleAuthState> | null = null;
+let inFlightSilentRefresh: Promise<GoogleAuthState> | null = null;
+
+async function executeSignInWithGoogle(options?: {
   interactive?: boolean;
   loginHint?: string;
 }): Promise<GoogleAuthState> {
@@ -239,7 +268,48 @@ export async function signInWithGoogle(options?: {
   return nextState;
 }
 
-let inFlightSilentRefresh: Promise<GoogleAuthState> | null = null;
+export async function signInWithGoogle(options?: {
+  interactive?: boolean;
+  loginHint?: string;
+}): Promise<GoogleAuthState> {
+  const interactive = options?.interactive ?? true;
+
+  if (interactive) {
+    if (inFlightInteractiveSignIn) {
+      void focusExistingAuthPopup();
+      return inFlightInteractiveSignIn;
+    }
+    // Wait briefly if a non-interactive silent refresh is finishing
+    if (inFlightSilentRefresh) {
+      try {
+        await inFlightSilentRefresh;
+      } catch {
+        // Proceed with interactive sign-in
+      }
+    }
+    const promise = executeSignInWithGoogle(options).finally(() => {
+      if (inFlightInteractiveSignIn === promise) {
+        inFlightInteractiveSignIn = null;
+      }
+    });
+    inFlightInteractiveSignIn = promise;
+    return promise;
+  }
+
+  if (inFlightInteractiveSignIn) {
+    return inFlightInteractiveSignIn;
+  }
+  if (inFlightSilentRefresh) {
+    return inFlightSilentRefresh;
+  }
+  const promise = executeSignInWithGoogle(options).finally(() => {
+    if (inFlightSilentRefresh === promise) {
+      inFlightSilentRefresh = null;
+    }
+  });
+  inFlightSilentRefresh = promise;
+  return promise;
+}
 
 export async function getValidAccessToken(options?: {
   forceRefresh?: boolean;
@@ -269,17 +339,11 @@ export async function getValidAccessToken(options?: {
     throw new GoogleAuthError('TOKEN_EXPIRED', 'Google session expired. Please reconnect.');
   }
 
-  if (!inFlightSilentRefresh) {
-    inFlightSilentRefresh = signInWithGoogle({
+  try {
+    const refreshed = await signInWithGoogle({
       interactive: false,
       loginHint: stored.email,
-    }).finally(() => {
-      inFlightSilentRefresh = null;
     });
-  }
-
-  try {
-    const refreshed = await inFlightSilentRefresh;
     return refreshed.accessToken;
   } catch {
     throw new GoogleAuthError('TOKEN_EXPIRED', 'Google session expired. Please sign in again.');
