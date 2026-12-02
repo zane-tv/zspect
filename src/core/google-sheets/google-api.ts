@@ -367,7 +367,6 @@ export function buildStatusFilterViewRequests(params: {
   const { sheetId, visibleColumnCount, rowEndIndex, statusColIndex, severityColIndex } = params;
   if (statusColIndex === undefined) return [];
   const isVi = params.locale === 'vi';
-  const statusColLetter = colIndexToA1(statusColIndex);
   const range = {
     sheetId,
     startRowIndex: 0,
@@ -402,7 +401,7 @@ export function buildStatusFilterViewRequests(params: {
         },
       },
     },
-    // Active items only (Open + In Progress)
+    // Active items only (Open + In Progress): locale-safe hiddenValues (no comma/semicolon formula issues)
     {
       addFilterView: {
         filter: {
@@ -413,14 +412,7 @@ export function buildStatusFilterViewRequests(params: {
             {
               columnIndex: statusColIndex,
               filterCriteria: {
-                condition: {
-                  type: 'CUSTOM_FORMULA',
-                  values: [
-                    {
-                      userEnteredValue: `=OR(LOWER($${statusColLetter}2)="open",LOWER($${statusColLetter}2)="in-progress")`,
-                    },
-                  ],
-                },
+                hiddenValues: ['resolved', 'Resolved', 'RESOLVED', 'done', 'Done', ''],
               },
             },
           ],
@@ -960,6 +952,7 @@ export function buildZSpectMainSheetFormattingRequests(params: {
     });
 
     // Subtle emerald row tint across visible columns when Status = resolved
+    // Uses simple =$D2="resolved" (case-insensitive in Sheets, zero functions/commas -> 100% locale-safe)
     pushRule({
       ranges: [
         {
@@ -973,7 +966,7 @@ export function buildZSpectMainSheetFormattingRequests(params: {
       booleanRule: {
         condition: {
           type: 'CUSTOM_FORMULA',
-          values: [{ userEnteredValue: `=LOWER($${statusColLetter}2)="resolved"` }],
+          values: [{ userEnteredValue: `=$${statusColLetter}2="resolved"` }],
         },
         format: {
           backgroundColor: rgb('#F0FDF4'),
@@ -991,15 +984,11 @@ export function buildZSpectMainSheetFormattingRequests(params: {
       startColumnIndex: colMap.severity,
       endColumnIndex: colMap.severity + 1,
     };
-    const sevColLetter = colIndexToA1(colMap.severity);
 
     pushRule({
       ranges: [sevRange],
       booleanRule: {
-        condition: {
-          type: 'CUSTOM_FORMULA',
-          values: [{ userEnteredValue: `=UPPER(${sevColLetter}2)="CRITICAL"` }],
-        },
+        condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: 'CRITICAL' }] },
         format: {
           backgroundColor: rgb('#FECACA'),
           textFormat: { bold: true, foregroundColor: rgb('#991B1B') },
@@ -1009,10 +998,7 @@ export function buildZSpectMainSheetFormattingRequests(params: {
     pushRule({
       ranges: [sevRange],
       booleanRule: {
-        condition: {
-          type: 'CUSTOM_FORMULA',
-          values: [{ userEnteredValue: `=UPPER(${sevColLetter}2)="HIGH"` }],
-        },
+        condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: 'HIGH' }] },
         format: {
           backgroundColor: rgb('#FFEDD5'),
           textFormat: { bold: true, foregroundColor: rgb('#C2410C') },
@@ -1022,10 +1008,7 @@ export function buildZSpectMainSheetFormattingRequests(params: {
     pushRule({
       ranges: [sevRange],
       booleanRule: {
-        condition: {
-          type: 'CUSTOM_FORMULA',
-          values: [{ userEnteredValue: `=UPPER(${sevColLetter}2)="MEDIUM"` }],
-        },
+        condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: 'MEDIUM' }] },
         format: {
           backgroundColor: rgb('#FEF3C7'),
           textFormat: { bold: true, foregroundColor: rgb('#A16207') },
@@ -1035,10 +1018,7 @@ export function buildZSpectMainSheetFormattingRequests(params: {
     pushRule({
       ranges: [sevRange],
       booleanRule: {
-        condition: {
-          type: 'CUSTOM_FORMULA',
-          values: [{ userEnteredValue: `=UPPER(${sevColLetter}2)="LOW"` }],
-        },
+        condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: 'LOW' }] },
         format: {
           backgroundColor: rgb('#F1F5F9'),
           textFormat: { bold: true, foregroundColor: rgb('#475569') },
@@ -1055,7 +1035,6 @@ export function buildZSpectMainSheetFormattingRequests(params: {
       startColumnIndex: colMap.type,
       endColumnIndex: colMap.type + 1,
     };
-    const typeColLetter = colIndexToA1(colMap.type);
 
     pushRule({
       ranges: [typeRange],
@@ -1067,23 +1046,18 @@ export function buildZSpectMainSheetFormattingRequests(params: {
         },
       },
     });
-    pushRule({
-      ranges: [typeRange],
-      booleanRule: {
-        condition: {
-          type: 'CUSTOM_FORMULA',
-          values: [
-            {
-              userEnteredValue: `=OR(LOWER(${typeColLetter}2)="ui-polish",LOWER(${typeColLetter}2)="visual-tweak",LOWER(${typeColLetter}2)="design-diff")`,
-            },
-          ],
+    for (const designType of ['ui-polish', 'visual-tweak', 'design-diff'] as const) {
+      pushRule({
+        ranges: [typeRange],
+        booleanRule: {
+          condition: { type: 'TEXT_EQ', values: [{ userEnteredValue: designType }] },
+          format: {
+            backgroundColor: rgb('#EEF2FF'),
+            textFormat: { bold: true, foregroundColor: rgb('#4338CA') },
+          },
         },
-        format: {
-          backgroundColor: rgb('#EEF2FF'),
-          textFormat: { bold: true, foregroundColor: rgb('#4338CA') },
-        },
-      },
-    });
+      });
+    }
     pushRule({
       ranges: [typeRange],
       booleanRule: {
@@ -1458,10 +1432,15 @@ export async function createZSpectSpreadsheet(
   );
 
   // Format sheets beautifully, add Status Filter Views, dropdowns, and hide metadata columns
-  await sheetsBatchUpdate(accessToken, created.spreadsheetId, [
-    ...buildStandardMainSheetFormattingRequests(mainSheetId, params.locale ?? 'en'),
-    ...buildTechSheetFormattingRequests(techSheetId),
-  ]);
+  // Wrapped non-fatally so spreadsheet creation ALWAYS links back to the session even if a future format rule fails
+  try {
+    await sheetsBatchUpdate(accessToken, created.spreadsheetId, [
+      ...buildStandardMainSheetFormattingRequests(mainSheetId, params.locale ?? 'en'),
+      ...buildTechSheetFormattingRequests(techSheetId),
+    ]);
+  } catch (err) {
+    console.warn('[ZSpect] Initial spreadsheet formatting failed (spreadsheet still linked):', err);
+  }
 
   return {
     spreadsheetId: created.spreadsheetId,

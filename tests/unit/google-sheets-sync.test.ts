@@ -1503,8 +1503,10 @@ describe('Google Sheets Visual Formatting, Status Filter Views & Drive Folder Or
     ]);
 
     const cfRules = enReqs.filter((r) => 'addConditionalFormatRule' in r);
-    // 3 status pills + 1 resolved row tint + 4 severity badges + 4 type badges = 12 rules
-    expect(cfRules).toHaveLength(12);
+    // 3 status pills + 1 resolved row tint + 4 severity badges + 6 type badges = 14 locale-safe rules
+    expect(cfRules).toHaveLength(14);
+    // Ensure zero comma-separated multi-arg formulas that would fail on vi_VN / EU spreadsheets
+    expect(JSON.stringify(enReqs)).not.toContain('=OR(');
 
     const viReqs = buildZSpectMainSheetFormattingRequests({
       sheetId: 0,
