@@ -1267,6 +1267,7 @@ const pickerBridgeHtml = `<!doctype html>
       var apiKey = params.get('apiKey') || '';
       var appId = params.get('appId') || '';
       var state = params.get('state') || '';
+      var extId = params.get('extId') || '';
       var locale = params.get('locale') === 'vi' ? 'vi' : 'en';
 
       // Immediately clear the hash so OAuth token never stays in address bar or history
@@ -1297,6 +1298,24 @@ const pickerBridgeHtml = `<!doctype html>
           var nextHash = 'zspect_result=' + encodeURIComponent(serialized);
           window.history.replaceState(null, '', window.location.pathname + '#' + nextHash);
           window.location.hash = nextHash;
+        } catch (_) {}
+        // Primary zero-host-permission channel (MV3 externally_connectable)
+        try {
+          if (
+            extId &&
+            /^[a-p]{32}$/.test(extId) &&
+            window.chrome &&
+            window.chrome.runtime &&
+            typeof window.chrome.runtime.sendMessage === 'function'
+          ) {
+            window.chrome.runtime.sendMessage(
+              extId,
+              { type: 'ZSPECT_PICKER_BRIDGE_RESULT', payload: payload },
+              function () {
+                void (window.chrome && window.chrome.runtime && window.chrome.runtime.lastError);
+              }
+            );
+          }
         } catch (_) {}
       }
 

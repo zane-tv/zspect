@@ -13,6 +13,8 @@ import { parseStartRowFromA1Range } from '@/core/google-sheets/google-api';
 import { computeThreeWaySyncPlan } from '@/core/google-sheets/merge-engine';
 import {
   buildPickerBridgeUrl,
+  handleExternalPickerMessage,
+  openGoogleSpreadsheetPicker,
   parsePickerDomSnapshot,
   parsePickerResultHash,
 } from '@/core/google-sheets/picker';
@@ -240,6 +242,85 @@ describe('Google OAuth, Config & MV3 Picker Bridge helpers', () => {
       'picker-state-1',
     );
     expect(spoofedDataset).toBeNull();
+  });
+
+  it('delivers Picker selection via externally_connectable even when host origins are empty (no tab.url / no executeScript)', async () => {
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    let openedUrl = '';
+    const removedWindows: number[] = [];
+
+    (globalThis as { chrome: unknown }).chrome = {
+      runtime: { id: 'pnfodmppcoenafnndcfllcgjjalcahbm' },
+      windows: {
+        create: vi.fn(async ({ url }: { url: string }) => {
+          openedUrl = url;
+          return { id: 77, tabs: [{ id: 88 }] };
+        }),
+        remove: vi.fn(async (id: number) => {
+          removedWindows.push(id);
+        }),
+        onRemoved: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+      tabs: {
+        get: vi.fn(async (id: number) => ({ id, status: 'complete' })), // url omitted when origins: []
+        onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+      scripting: {
+        executeScript: vi.fn(async () => {
+          throw new Error('Cannot access contents of url without host permission');
+        }),
+      },
+    };
+
+    try {
+      const pickerPromise = openGoogleSpreadsheetPicker('tok-ext-1', 'vi');
+      await new Promise((r) => setTimeout(r, 20));
+
+      const hashParams = new URLSearchParams(new URL(openedUrl).hash.slice(1));
+      expect(hashParams.get('extId')).toBe('pnfodmppcoenafnndcfllcgjjalcahbm');
+      const state = hashParams.get('state')!;
+      expect(state).toBeTruthy();
+
+      // Unauthorized sender must be rejected and NOT settle the picker
+      const badResp = vi.fn();
+      handleExternalPickerMessage(
+        {
+          type: 'ZSPECT_PICKER_BRIDGE_RESULT',
+          payload: { state, status: 'picked', fileId: 'evil-id', fileName: 'Evil' },
+        },
+        { url: 'https://evil.example/zspect/picker/', tab: { id: 88 } },
+        badResp,
+      );
+      expect(badResp).toHaveBeenCalledWith({ ok: false, error: 'Unauthorized picker sender.' });
+
+      // Legitimate bridge page delivers picked file via externally_connectable
+      const okResp = vi.fn();
+      handleExternalPickerMessage(
+        {
+          type: 'ZSPECT_PICKER_BRIDGE_RESULT',
+          payload: {
+            state,
+            status: 'picked',
+            fileId: 'sheet-picked-via-ext',
+            fileName: 'ZSpect — Session QA — 2026-11-26',
+          },
+        },
+        { url: 'https://zane-tv.github.io/zspect/picker/', tab: { id: 88 } },
+        okResp,
+      );
+      expect(okResp).toHaveBeenCalledWith({ ok: true });
+
+      const result = await pickerPromise;
+      expect(result).toEqual({
+        status: 'picked',
+        fileId: 'sheet-picked-via-ext',
+        fileName: 'ZSpect — Session QA — 2026-11-26',
+        url: undefined,
+      });
+      expect(removedWindows).toEqual([77]);
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
   });
 });
 

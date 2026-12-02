@@ -1,4 +1,5 @@
 import { defineBackground } from 'wxt/sandbox';
+import { handleExternalPickerMessage } from '@/core/google-sheets/picker';
 import { sheetsSyncManager } from '@/core/google-sheets/sync-manager';
 import {
   addPin,
@@ -18,6 +19,7 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 
 export default defineBackground(() => {
   sheetsSyncManager.init();
+  chrome.runtime.onMessageExternal?.addListener(handleExternalPickerMessage);
   let lastCaptureTs = 0;
   let lastCachedScreenshot: { tabId: number; dataUrl: string; ts: number } | null = null;
   const attachedDebuggerTabs = new Set<number>();

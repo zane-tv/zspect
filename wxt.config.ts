@@ -23,6 +23,9 @@ export default defineConfig({
       'identity',
     ],
     host_permissions: ['<all_urls>'],
+    externally_connectable: {
+      matches: ['https://zane-tv.github.io/zspect/*'],
+    },
     action: {
       default_title: 'Toggle ZSpect Inspector (Alt+Z)',
       default_icon: {
