@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Frequently Asked Questions — ZSpect Docs</title>
-  <meta name="description" content="Common questions about ZSpect permissions, frameworks, and privacy." />
+  <meta name="description" content="Common questions about ZSpect permissions, frameworks, Google Sheets sync, and privacy." />
   <link rel="icon" type="image/svg+xml" href="../../assets/zspect-logo.svg" />
   <link rel="stylesheet" href="../../styles.css" />
   <script src="../../app.js" defer></script>
@@ -53,6 +53,13 @@
             <a class="docs-link" href="../../docs/output/">
               <span>Output</span>
               <span class="docs-tag">.xlsx + AI</span>
+            </a>
+            
+          </div>
+          <div>
+            <a class="docs-link" href="../../docs/google-sheets/">
+              <span>Google Sheets Sync</span>
+              <span class="docs-tag">2-Way</span>
             </a>
             
           </div>
@@ -141,7 +148,7 @@
 
     <main class="docs-article">
       <h1>Frequently Asked Questions</h1>
-      <p class="docs-subtitle">Common questions about ZSpect permissions, frameworks, and privacy.</p>
+      <p class="docs-subtitle">Common questions about ZSpect permissions, frameworks, Google Sheets sync, and privacy.</p>
       
       <h2 class="docs-rule-h2">Does ZSpect slow down my browsing when I am not inspecting?</h2>
       <p><strong>No.</strong> ZSpect uses programmatic runtime injection (<code>registration: 'runtime'</code>). Zero content scripts are loaded on any webpage until you explicitly press <code>Alt + Z</code> or click Inspect.</p>
@@ -150,9 +157,12 @@
       <p>Because ZSpect runs as a browser extension with a <code>MAIN</code> world probe and <code>OffscreenCanvas</code> screenshot pipeline, it inspects live DOM/Fiber trees directly in the browser—even on production builds or external reference websites.</p>
 
       <h2 class="docs-rule-h2">Does ZSpect send screenshots or code to any external server?</h2>
-      <p><strong>Never.</strong> ZSpect has no backend server, no cloud database, and zero analytics. Every pin, screenshot blob, and <code>@ref</code> item stays inside your local browser's <code>IndexedDB</code> until you copy or download a file yourself.</p>
+      <p><strong>Never to any developer server.</strong> ZSpect has no backend server, no cloud database, and zero analytics. By default every pin, screenshot blob, and <code>@ref</code> item stays inside your local browser's <code>IndexedDB</code>. If you optionally sign in to Google Sheets Sync, your browser talks directly to Google's official Drive &amp; Sheets APIs under the narrow <code>drive.file</code> scope.</p>
 
-      <h2 class="docs-rule-h2">Why does ZSpect cannot open on chrome://extensions or the Chrome Web Store?</h2>
+      <h2 class="docs-rule-h2">Can sorting or filtering rows in Google Sheets break ZSpect sync?</h2>
+      <p><strong>No.</strong> ZSpect stores a stable UUID in a hidden <code>_pin_id</code> column so sorting, filtering, or rearranging rows in Google Sheets never loses row identity.</p>
+
+      <h2 class="docs-rule-h2">Why can't ZSpect open on chrome://extensions or the Chrome Web Store?</h2>
       <p>All Chromium browsers restrict extensions from injecting scripts into internal <code>chrome://</code>, <code>edge://</code>, and Chrome Web Store pages for browser security. Switch to any <code>http://</code> or <code>https://</code> tab to use the HUD.</p>
     
       <div class="docs-pager">

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy Policy — ZSpect Docs</title>
-  <meta name="description" content="Effective Date: November 26, 2026 · 100% Local-First & Zero Telemetry." />
+  <meta name="description" content="Effective Date: December 2, 2026 · 100% Local-First by Default & Optional Opt-In Google Sheets Sync." />
   <link rel="icon" type="image/svg+xml" href="../assets/zspect-logo.svg" />
   <link rel="stylesheet" href="../styles.css" />
   <script src="../app.js" defer></script>
@@ -53,6 +53,13 @@
             <a class="docs-link" href="../docs/output/">
               <span>Output</span>
               <span class="docs-tag">.xlsx + AI</span>
+            </a>
+            
+          </div>
+          <div>
+            <a class="docs-link" href="../docs/google-sheets/">
+              <span>Google Sheets Sync</span>
+              <span class="docs-tag">2-Way</span>
             </a>
             
           </div>
@@ -141,22 +148,32 @@
 
     <main class="docs-article">
       <h1>Privacy Policy</h1>
-      <p class="docs-subtitle">Effective Date: November 26, 2026 · 100% Local-First & Zero Telemetry.</p>
+      <p class="docs-subtitle">Effective Date: December 2, 2026 · 100% Local-First by Default & Optional Opt-In Google Sheets Sync.</p>
       
-      <p><strong>ZSpect</strong> ("the Extension"), developed by <strong>Zane</strong> (<a href="https://github.com/zane-tv">@zane-tv</a>), operates exclusively inside your local browser. We do <strong>not</strong> collect, transmit, store on external servers, sell, or share any personal data, browsing history, or website content.</p>
+      <p><strong>ZSpect</strong> ("the Extension"), developed by <strong>Zane</strong> (<a href="https://github.com/zane-tv">@zane-tv</a>), operates locally inside your browser by default. We run <strong>no backend server</strong> and do <strong>not</strong> collect, transmit to developer-controlled servers, sell, or share any personal data, browsing history, or website content.</p>
 
       <h2 class="docs-rule-h2">Data Collection &amp; Local Storage</h2>
       <ul class="tool-list">
-        <li><span class="tool-kbd">Zero</span><span><strong>No External Transmission:</strong> ZSpect makes zero network requests to any developer-owned, analytics, advertising, or third-party server.</span></li>
-        <li><span class="tool-kbd">Prefs</span><span><strong>Local Preferences (<code>chrome.storage.local</code>):</strong> Stores only your theme (<code>light</code>/<code>dark</code>), UI language (<code>en</code>/<code>vi</code>), and active session ID locally.</span></li>
-        <li><span class="tool-kbd">DB</span><span><strong>Local Workspace (<code>IndexedDB</code>):</strong> All captured pins, cropped screenshots, DOM/CSS snippets, and <code>@ref</code> blueprints stay inside your browser's local <code>ZSpectDB</code> database.</span></li>
+        <li><span class="tool-kbd">Zero</span><span><strong>No Developer Backend or Telemetry:</strong> ZSpect makes zero network requests to any developer-owned, analytics, advertising, or tracking server.</span></li>
+        <li><span class="tool-kbd">Prefs</span><span><strong>Local Preferences (<code>chrome.storage.local</code>):</strong> Stores your theme (<code>light</code>/<code>dark</code>), UI language (<code>en</code>/<code>vi</code>), active session ID, and optional local Google OAuth access token.</span></li>
+        <li><span class="tool-kbd">DB</span><span><strong>Local Workspace (<code>IndexedDB</code>):</strong> All captured pins, cropped screenshots, DOM/CSS snippets, sync snapshots, offline queue items, and <code>@ref</code> blueprints stay inside your browser's local <code>ZSpectDB</code> database.</span></li>
       </ul>
 
+      <h2 class="docs-rule-h2">Optional Opt-In Google Sheets &amp; Google Drive Sync</h2>
+      <p>Google Sheets 2-way sync is strictly <strong>opt-in</strong>. If you do not sign in with Google in the Side Panel, ZSpect makes zero Google API calls. When enabled:</p>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">Direct</span><span><strong>Direct Browser-to-Google APIs:</strong> All requests go directly from your browser to Google (<code>accounts.google.com</code>, <code>oauth2.googleapis.com</code>, <code>www.googleapis.com/drive/v3</code>, <code>sheets.googleapis.com/v4</code>) with no intermediary developer server.</span></li>
+        <li><span class="tool-kbd">drive.file</span><span><strong>Least-Privilege Scope:</strong> ZSpect requests only <code>https://www.googleapis.com/auth/drive.file</code>, restricting access exclusively to spreadsheets and screenshot folders created by ZSpect or explicitly chosen by you via Google Picker.</span></li>
+        <li><span class="tool-kbd">Private</span><span><strong>Screenshot Privacy Control:</strong> Uploaded PNG screenshots stay <strong>Private</strong> in your Drive by default (<code>=HYPERLINK</code>). Anyone-with-link read access is granted only if you explicitly enable <em>Show inline thumbnails (=IMAGE)</em> per session, and is revoked when turned off.</span></li>
+        <li><span class="tool-kbd">Picker</span><span><strong>MV3 Static Picker Bridge:</strong> Opening Google Picker uses a static client-side page at <code>/zspect/picker/</code>; parameters are passed strictly in the client-only URL fragment (<code>#</code>), never sent to GitHub Pages servers, and immediately scrubbed via <code>history.replaceState</code>.</span></li>
+      </ul>
+      <p>ZSpect's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
       <h2 class="docs-rule-h2">Automatic Secret Redaction</h2>
-      <p>When recording 30-second diagnostic capsules during an active inspection session, ZSpect automatically masks <code>Authorization</code> headers, <code>Bearer</code> tokens, JWTs, API keys, cookies, sensitive URL query parameters, and <code>input[type="password"]</code> fields with <code>[REDACTED]</code> before local storage and export.</p>
+      <p>When recording 30-second diagnostic capsules during an active inspection session, ZSpect automatically masks <code>Authorization</code> headers, <code>Bearer</code> tokens, JWTs, API keys, cookies, sensitive URL query parameters, and <code>input[type="password"]</code> fields with <code>[REDACTED]</code> before local storage, export, or optional Google Sheets sync.</p>
 
       <h2 class="docs-rule-h2">Permissions Explained</h2>
-      <p><code>activeTab</code> and <code>scripting</code> mount the inspector HUD only when you activate ZSpect; <code>&lt;all_urls&gt;</code> allows capturing annotated element screenshots across localhost, staging, production, and reference domains; <code>sidePanel</code> renders the docked workspace; <code>offscreen</code> crops high-DPI PNGs in memory; <code>clipboardWrite</code> copies prompts/images on click; and optional <code>debugger</code> is requested only if you toggle native <code>:hover</code>/<code>:focus</code> locking.</p>
+      <p><code>activeTab</code> and <code>scripting</code> mount the inspector HUD only when you activate ZSpect; <code>&lt;all_urls&gt;</code> allows capturing annotated element screenshots across localhost, staging, production, and reference domains; <code>sidePanel</code> renders the docked workspace; <code>offscreen</code> crops high-DPI PNGs in memory; <code>clipboardWrite</code> copies prompts and images on click; <code>storage</code> saves preferences and optional local OAuth tokens; and <code>identity</code> powers optional opt-in Google OAuth via <code>launchWebAuthFlow</code>.</p>
 
       <h2 class="docs-rule-h2">Contact</h2>
       <p>Questions about privacy may be filed at <a href="https://github.com/zane-tv/zspect/issues">github.com/zane-tv/zspect/issues</a> or emailed to <a href="mailto:tientv.63.work@gmail.com">tientv.63.work@gmail.com</a>.</p>
