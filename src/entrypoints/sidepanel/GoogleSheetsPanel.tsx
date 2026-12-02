@@ -10,6 +10,7 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  Sparkles,
 } from 'lucide-preact';
 import type {
   SessionSyncStatusSummary,
@@ -296,6 +297,23 @@ export function GoogleSheetsSyncCard({
     }
   };
 
+  const handleFormatSheet = async () => {
+    if (!session) return;
+    setBusy('format');
+    try {
+      await sendRuntime({
+        type: 'ZSPECT_SHEETS_FORMAT',
+        sessionId: session.id,
+        locale,
+      });
+      onNotify(t.sheetsFormattedToast);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleToggleAutoSync = async (next: boolean) => {
     if (!session) return;
     setBusy('opt-auto');
@@ -535,6 +553,17 @@ export function GoogleSheetsSyncCard({
               >
                 <RefreshCw size={11.5} class={isSyncing ? 'animate-spin' : ''} />
                 <span>{t.sheetsSyncNowBtn}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={busy !== null || !session}
+                title={t.sheetsFormatTooltip}
+                onClick={() => void handleFormatSheet()}
+                class="zs-btn-outline zs-pressable h-7 px-2.5 gap-1 text-[11px] cursor-pointer"
+              >
+                <Sparkles size={11.5} class={busy === 'format' ? 'animate-pulse text-[#0071e3]' : 'text-[#0071e3]'} />
+                <span>{busy === 'format' ? t.sheetsFormattingBtn : t.sheetsFormatBtn}</span>
               </button>
 
               <button

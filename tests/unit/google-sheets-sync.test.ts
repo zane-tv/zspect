@@ -9,7 +9,13 @@ import {
   parseOAuthRedirectFragment,
 } from '@/core/google-sheets/auth';
 import { extractAppIdFromClientId } from '@/core/google-sheets/config';
-import { parseStartRowFromA1Range } from '@/core/google-sheets/google-api';
+import {
+  applyZSpectFormattingToSheet,
+  buildZSpectMainSheetFormattingRequests,
+  createZSpectSpreadsheet,
+  parseStartRowFromA1Range,
+  ZSPECT_DRIVE_ROOT_FOLDER_NAME,
+} from '@/core/google-sheets/google-api';
 import { computeThreeWaySyncPlan } from '@/core/google-sheets/merge-engine';
 import {
   buildPickerBridgeUrl,
@@ -735,6 +741,11 @@ describe('End-to-End Mocked GoogleSheetsSyncManager (Offline Queue, Drive Pre-ch
             }),
             { status: 200 },
           );
+        }
+
+        // Search Drive folder
+        if (url.includes('/drive/v3/files?q=') && method === 'GET') {
+          return new Response(JSON.stringify({ files: [] }), { status: 200 });
         }
 
         // Create Drive folder
@@ -1466,5 +1477,175 @@ describe('Zero-Permission Pseudo-State Locker (DOM/CSS Fallback)', () => {
 
     style.remove();
     card.remove();
+  });
+});
+
+describe('Google Sheets Visual Formatting, Status Filter Views & Drive Folder Organization', () => {
+  it('builds rich ZSpect formatting with zebra banding, color badges, and 5 Status Filter Views in EN & VI', () => {
+    const enReqs = buildZSpectMainSheetFormattingRequests({
+      sheetId: 0,
+      locale: 'en',
+      rowCount: 150,
+    }) as Array<Record<string, unknown>>;
+
+    expect(enReqs.some((r) => 'addBanding' in r)).toBe(true);
+    expect(enReqs.some((r) => 'setBasicFilter' in r)).toBe(true);
+
+    const filterViews = enReqs
+      .filter((r) => 'addFilterView' in r)
+      .map((r) => (r.addFilterView as { filter: { title: string } }).filter.title);
+    expect(filterViews).toEqual([
+      '⚡ Group by Status',
+      '📋 Active (Open + In Progress)',
+      '🔴 Open Only',
+      '🔵 In Progress',
+      '🟢 Resolved / Done',
+    ]);
+
+    const cfRules = enReqs.filter((r) => 'addConditionalFormatRule' in r);
+    // 3 status pills + 1 resolved row tint + 4 severity badges + 4 type badges = 12 rules
+    expect(cfRules).toHaveLength(12);
+
+    const viReqs = buildZSpectMainSheetFormattingRequests({
+      sheetId: 0,
+      locale: 'vi',
+      rowCount: 500,
+    }) as Array<Record<string, unknown>>;
+    const viFilterTitles = viReqs
+      .filter((r) => 'addFilterView' in r)
+      .map((r) => (r.addFilterView as { filter: { title: string } }).filter.title);
+    expect(viFilterTitles[0]).toBe('⚡ Nhóm theo trạng thái');
+    expect(viFilterTitles[2]).toBe('🔴 Đang mở (Open)');
+  });
+
+  it('places newly created Google Sheets into a dedicated ZSpect Drive folder and formats existing tabs idempotently', async () => {
+    const moveCalls: string[] = [];
+    const createdFolders: string[] = [];
+    const batchRequestLists: Array<Array<Record<string, unknown>>> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+
+        if (url === 'https://sheets.googleapis.com/v4/spreadsheets' && method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              spreadsheetId: 'sheet-new-99',
+              spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/sheet-new-99/edit',
+              properties: { title: 'ZSpect — Sprint QA' },
+              sheets: [
+                { properties: { sheetId: 0, title: 'Feedback & Bug List' } },
+                { properties: { sheetId: 1, title: 'Technical Context' } },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (url.includes('/drive/v3/files?q=') && method === 'GET') {
+          return new Response(JSON.stringify({ files: [] }), { status: 200 });
+        }
+
+        if (url.includes('/drive/v3/files?fields=id,name,webViewLink') && method === 'POST') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { name: string };
+          createdFolders.push(body.name);
+          return new Response(
+            JSON.stringify({ id: 'zspect-root-folder-1', name: body.name }),
+            { status: 200 },
+          );
+        }
+
+        if (url.includes('/drive/v3/files/sheet-new-99?fields=parents') && method === 'GET') {
+          return new Response(JSON.stringify({ parents: ['root'] }), { status: 200 });
+        }
+
+        if (url.includes('/drive/v3/files/sheet-new-99?addParents=') && method === 'PATCH') {
+          moveCalls.push(url);
+          return new Response(
+            JSON.stringify({ id: 'sheet-new-99', parents: ['zspect-root-folder-1'] }),
+            { status: 200 },
+          );
+        }
+
+        if (url.includes('values:batchUpdate') && method === 'POST') {
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+
+        if (url.includes('/spreadsheets/sheet-new-99?fields=sheets(') && method === 'GET') {
+          return new Response(
+            JSON.stringify({
+              sheets: [
+                {
+                  properties: {
+                    sheetId: 0,
+                    gridProperties: { rowCount: 120, columnCount: 13 },
+                  },
+                  bandedRanges: [{ bandedRangeId: 901 }],
+                  conditionalFormats: [{}, {}],
+                  filterViews: [
+                    { filterViewId: 501, title: '⚡ Group by Status' },
+                    { filterViewId: 502, title: 'Team Custom Filter' },
+                  ],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (url.includes(':batchUpdate') && method === 'POST') {
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            requests: Array<Record<string, unknown>>;
+          };
+          batchRequestLists.push(body.requests);
+          return new Response(JSON.stringify({}), { status: 200 });
+        }
+
+        throw new Error(`Unexpected fetch ${method} ${url}`);
+      }),
+    );
+
+    try {
+      const created = await createZSpectSpreadsheet('tok-format', {
+        title: 'ZSpect — Sprint QA',
+        locale: 'vi',
+      });
+
+      expect(createdFolders).toEqual([ZSPECT_DRIVE_ROOT_FOLDER_NAME]);
+      expect(created.folderId).toBe('zspect-root-folder-1');
+      expect(moveCalls).toHaveLength(1);
+      expect(moveCalls[0]).toContain('addParents=zspect-root-folder-1');
+      expect(moveCalls[0]).toContain('removeParents=root');
+
+      // Idempotent re-formatting removes old banding/CF/ZSpect filter views while preserving Team Custom Filter
+      await applyZSpectFormattingToSheet('tok-format', {
+        spreadsheetId: 'sheet-new-99',
+        sheetId: 0,
+        columnMap: {
+          id: 0,
+          type: 1,
+          severity: 2,
+          status: 3,
+          assignee: 4,
+          note: 7,
+          pinId: 11,
+          updatedAt: 12,
+        },
+        locale: 'vi',
+      });
+
+      const reformatReqs = batchRequestLists[batchRequestLists.length - 1]!;
+      expect(reformatReqs.some((r) => 'deleteBanding' in r)).toBe(true);
+      expect(reformatReqs.filter((r) => 'deleteConditionalFormatRule' in r)).toHaveLength(2);
+      const deletedFilterIds = reformatReqs
+        .filter((r) => 'deleteFilterView' in r)
+        .map((r) => (r.deleteFilterView as { filterId: number }).filterId);
+      expect(deletedFilterIds).toEqual([501]); // 502 (Team Custom Filter) preserved!
+      expect(reformatReqs.filter((r) => 'addFilterView' in r)).toHaveLength(5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

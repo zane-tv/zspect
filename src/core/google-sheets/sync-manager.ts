@@ -29,12 +29,13 @@ import {
 import { getEffectiveGoogleConfig } from './config';
 import {
   appendSheetRows,
+  applyZSpectFormattingToSheet,
   batchUpdateValues,
-  createDriveFolder,
   createTabInSpreadsheet,
   createZSpectSpreadsheet,
   deleteSheetRowsDescending,
   ensureHeaderColumnsAndHideMeta,
+  ensureZSpectSessionScreenshotsFolder,
   getDriveFileMeta,
   getSpreadsheetInfo,
   GoogleApiError,
@@ -559,6 +560,72 @@ export class GoogleSheetsSyncManager {
     return this.getStatus(params.sessionId);
   }
 
+  async formatLinkedSpreadsheet(
+    sessionId: string,
+    locale: 'en' | 'vi' = 'en',
+  ): Promise<SessionSyncStatusSummary> {
+    const session = await db.sessions.get(sessionId);
+    const syncCfg = session?.sheetsSync;
+    if (!session || !syncCfg) {
+      throw new Error('Session is not linked to Google Sheets.');
+    }
+    const expectedLinkedAt = syncCfg.linkedAt;
+
+    let sheetId = syncCfg.sheetId;
+    let tabColCount: number | undefined;
+    if (sheetId === undefined) {
+      const info = await this.withValidToken((token) =>
+        getSpreadsheetInfo(token, syncCfg.spreadsheetId),
+      );
+      const tab = info.sheets.find((s) => s.title === syncCfg.sheetName);
+      if (!tab) {
+        throw new Error(`Tab "${syncCfg.sheetName}" was not found in the spreadsheet.`);
+      }
+      sheetId = tab.sheetId;
+      tabColCount = tab.columnCount;
+    }
+
+    const sheetValues = await this.withValidToken((token) =>
+      readSheetValues(token, syncCfg.spreadsheetId, syncCfg.sheetName),
+    );
+    const headerRow = sheetValues[0] ?? [];
+    const maxExistingRowLength = sheetValues.reduce((max, row) => Math.max(max, row.length), 0);
+    const columnMap = await this.withValidToken((token) =>
+      ensureHeaderColumnsAndHideMeta(token, {
+        spreadsheetId: syncCfg.spreadsheetId,
+        sheetId: sheetId!,
+        sheetName: syncCfg.sheetName,
+        currentColumnCount: tabColCount,
+        headerRow,
+        minNextColumn: maxExistingRowLength,
+        locale,
+      }),
+    );
+
+    await this.withValidToken((token) =>
+      applyZSpectFormattingToSheet(token, {
+        spreadsheetId: syncCfg.spreadsheetId,
+        sheetId: sheetId!,
+        columnMap,
+        locale,
+      }),
+    );
+
+    const refreshedMeta = await this.withValidToken((token) =>
+      getDriveFileMeta(token, syncCfg.spreadsheetId),
+    ).catch(() => null);
+
+    await this.persistSyncConfigIfStillLinked(sessionId, expectedLinkedAt, {
+      sheetId,
+      lastDriveVersion: refreshedMeta?.version ?? syncCfg.lastDriveVersion,
+      lastDriveModifiedTime: refreshedMeta?.modifiedTime ?? syncCfg.lastDriveModifiedTime,
+      lastError: null,
+    });
+
+    this.broadcastSyncStateUpdated(sessionId);
+    return this.getStatus(sessionId);
+  }
+
   async restoreConflict(params: {
     sessionId: string;
     pinId: string;
@@ -700,7 +767,7 @@ export class GoogleSheetsSyncManager {
 
     if (!fileId && pin.croppedImageBlob) {
       if (!driveFolderId) {
-        const folder = await createDriveFolder(token, `ZSpect — ${session.title} Screenshots`);
+        const folder = await ensureZSpectSessionScreenshotsFolder(token, session.title);
         driveFolderId = folder.id;
       }
 
@@ -716,11 +783,8 @@ export class GoogleSheetsSyncManager {
         isPublic = false;
       } catch (err) {
         if (err instanceof GoogleApiError && err.isNotFound) {
-          // Folder was trashed/deleted in Drive -> recreate folder and retry once
-          const newFolder = await createDriveFolder(
-            token,
-            `ZSpect — ${session.title} Screenshots`,
-          );
+          // Folder was trashed/deleted in Drive -> recreate folder inside ZSpect/Screenshots and retry once
+          const newFolder = await ensureZSpectSessionScreenshotsFolder(token, session.title);
           driveFolderId = newFolder.id;
           const uploaded = await uploadPngToDrive(token, {
             fileName,

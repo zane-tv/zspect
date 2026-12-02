@@ -292,6 +292,11 @@ export type ZSpectRuntimeMessage =
       sessionId: string;
     }
   | {
+      type: 'ZSPECT_SHEETS_FORMAT';
+      sessionId: string;
+      locale?: 'en' | 'vi';
+    }
+  | {
       type: 'ZSPECT_SHEETS_RESTORE_CONFLICT';
       sessionId: string;
       pinId: string;

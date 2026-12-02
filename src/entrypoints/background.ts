@@ -516,6 +516,16 @@ export default defineBackground(() => {
       return true;
     }
 
+    if (message.type === 'ZSPECT_SHEETS_FORMAT') {
+      sheetsSyncManager
+        .formatLinkedSpreadsheet(message.sessionId, message.locale ?? 'en')
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
     if (message.type === 'ZSPECT_SHEETS_RESTORE_CONFLICT') {
       sheetsSyncManager
         .restoreConflict({
