@@ -85,6 +85,14 @@ export function compileSinglePinSection(
     lines.push(`- **Selected Text:** "${pin.selectedText}"`);
   }
 
+  if (pin.assignee) {
+    lines.push(`- **Assignee:** ${pin.assignee}`);
+  }
+
+  if (pin.devNote) {
+    lines.push(`- **Dev Note:** ${pin.devNote}`);
+  }
+
   // VisBug Visual Diff (Before -> After)
   if (pin.visualDiff) {
     lines.push('- **Requested Visual Diff (Before → After):**');

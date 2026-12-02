@@ -1,10 +1,17 @@
 import Dexie, { type Table } from 'dexie';
+import type {
+  SessionSheetsSyncConfig,
+  SyncQueueItem,
+  SyncSnapshotRecord,
+} from '@/core/google-sheets/types';
 import type { PinRecord, ReferenceDNA, SessionRecord } from '@/types/zspect';
 
 export class ZSpectDatabase extends Dexie {
   sessions!: Table<SessionRecord, string>;
   pins!: Table<PinRecord, string>;
   references!: Table<ReferenceDNA, string>;
+  syncSnapshots!: Table<SyncSnapshotRecord, [string, string]>;
+  syncQueue!: Table<SyncQueueItem, number>;
 
   constructor() {
     super('ZSpectDB');
@@ -13,6 +20,13 @@ export class ZSpectDatabase extends Dexie {
       pins: 'id, sessionId, [sessionId+orderIndex], type, severity, status, pageUrl, createdAt',
       references: 'id, &alias, sourceUrl, createdAt',
     });
+    this.version(2).stores({
+      sessions: 'id, updatedAt, createdAt',
+      pins: 'id, sessionId, [sessionId+orderIndex], type, severity, status, pageUrl, createdAt',
+      references: 'id, &alias, sourceUrl, createdAt',
+      syncSnapshots: '[sessionId+pinId], sessionId, pinId',
+      syncQueue: '++id, sessionId, pinId, createdAt',
+    });
   }
 }
 
@@ -20,7 +34,25 @@ export const db = new ZSpectDatabase();
 
 const ACTIVE_SESSION_STORAGE_KEY = 'zspect_active_session_id';
 
-function createId(): string {
+type LocalMutationListener = (sessionId: string) => void;
+const localMutationListeners = new Set<LocalMutationListener>();
+
+export function onLocalDbMutation(listener: LocalMutationListener): () => void {
+  localMutationListeners.add(listener);
+  return () => localMutationListeners.delete(listener);
+}
+
+function emitLocalMutation(sessionId: string): void {
+  for (const listener of localMutationListeners) {
+    try {
+      listener(sessionId);
+    } catch {
+      // Never break DB writes on listener errors
+    }
+  }
+}
+
+export function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
@@ -28,8 +60,11 @@ function createId(): string {
 }
 
 function defaultSessionTitle(): string {
-  const date = new Date().toISOString().slice(0, 10);
-  return `QA Session — ${date}`;
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `QA Session — ${y}-${m}-${d}`;
 }
 
 async function getStoredSessionId(): Promise<string | null> {
@@ -46,8 +81,12 @@ export async function setStoredSessionId(sessionId: string): Promise<void> {
   }
 }
 
-function notifyDbChanged(entity: 'pins' | 'references' | 'sessions', sessionId?: string): void {
-  const payload = { type: 'ZSPECT_DB_UPDATED' as const, entity, sessionId };
+export function notifyDbChanged(
+  entity: 'pins' | 'references' | 'sessions',
+  sessionId?: string,
+  fromSync = false,
+): void {
+  const payload = { type: 'ZSPECT_DB_UPDATED' as const, entity, sessionId, fromSync };
   if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
     chrome.runtime.sendMessage(payload).catch(() => {});
   }
@@ -63,6 +102,95 @@ function notifyDbChanged(entity: 'pins' | 'references' | 'sessions', sessionId?:
       })
       .catch(() => {});
   }
+}
+
+async function enqueueSyncMutationInTx(
+  sessionId: string,
+  pinId: string,
+  action: 'upsert' | 'delete',
+): Promise<boolean> {
+  const session = await db.sessions.get(sessionId);
+  if (!session?.sheetsSync) return false;
+
+  const existing = await db.syncQueue
+    .where('sessionId')
+    .equals(sessionId)
+    .filter((item) => item.pinId === pinId)
+    .toArray();
+
+  if (existing.length > 0) {
+    const idsToDelete = existing
+      .map((item) => item.id)
+      .filter((id): id is number => typeof id === 'number');
+    if (idsToDelete.length > 0) {
+      await db.syncQueue.bulkDelete(idsToDelete);
+    }
+  }
+
+  await db.syncQueue.add({
+    sessionId,
+    pinId,
+    action,
+    createdAt: Date.now(),
+  });
+  return true;
+}
+
+export async function enqueueSyncMutation(
+  sessionId: string,
+  pinId: string,
+  action: 'upsert' | 'delete',
+): Promise<boolean> {
+  let queued = false;
+  await db.transaction('rw', [db.sessions, db.syncQueue], async () => {
+    queued = await enqueueSyncMutationInTx(sessionId, pinId, action);
+  });
+  if (queued) {
+    emitLocalMutation(sessionId);
+  }
+  return queued;
+}
+
+export async function listSyncQueue(sessionId: string): Promise<SyncQueueItem[]> {
+  return db.syncQueue.where('sessionId').equals(sessionId).sortBy('createdAt');
+}
+
+export async function clearSyncQueueItems(ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  await db.syncQueue.bulkDelete(ids);
+}
+
+export async function listSyncSnapshots(sessionId: string): Promise<SyncSnapshotRecord[]> {
+  return db.syncSnapshots.where('sessionId').equals(sessionId).toArray();
+}
+
+export async function putSyncSnapshots(records: SyncSnapshotRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  await db.syncSnapshots.bulkPut(records);
+}
+
+export async function deleteSyncSnapshots(sessionId: string, pinIds: string[]): Promise<void> {
+  if (pinIds.length === 0) return;
+  await db.syncSnapshots.bulkDelete(pinIds.map((pinId) => [sessionId, pinId] as [string, string]));
+}
+
+export async function clearSyncDataForSession(sessionId: string): Promise<void> {
+  await db.transaction('rw', [db.syncSnapshots, db.syncQueue], async () => {
+    await db.syncSnapshots.where('sessionId').equals(sessionId).delete();
+    await db.syncQueue.where('sessionId').equals(sessionId).delete();
+  });
+}
+
+export async function updateSessionSyncConfig(
+  sessionId: string,
+  sheetsSync: SessionSheetsSyncConfig | undefined,
+  fromSync = false,
+): Promise<void> {
+  await db.sessions.update(sessionId, {
+    sheetsSync,
+    updatedAt: Date.now(),
+  });
+  notifyDbChanged('sessions', sessionId, fromSync);
 }
 
 export async function ensureActiveSession(): Promise<SessionRecord> {
@@ -102,8 +230,10 @@ export async function renameSession(id: string, title: string): Promise<void> {
 }
 
 export async function deleteSession(id: string): Promise<SessionRecord> {
-  await db.transaction('rw', db.sessions, db.pins, async () => {
+  await db.transaction('rw', [db.sessions, db.pins, db.syncSnapshots, db.syncQueue], async () => {
     await db.pins.where('sessionId').equals(id).delete();
+    await db.syncSnapshots.where('sessionId').equals(id).delete();
+    await db.syncQueue.where('sessionId').equals(id).delete();
     await db.sessions.delete(id);
   });
   notifyDbChanged('sessions', id);
@@ -116,42 +246,108 @@ export async function listSessions(): Promise<SessionRecord[]> {
 
 export type NewPinInput = Omit<PinRecord, 'id' | 'orderIndex' | 'createdAt'>;
 
-export async function addPin(input: NewPinInput): Promise<PinRecord> {
-  const existing = await db.pins.where('sessionId').equals(input.sessionId).toArray();
-  const maxOrder = existing.reduce((max, p) => Math.max(max, p.orderIndex), 0);
+export interface MutationSyncOptions {
+  skipSyncQueue?: boolean;
+}
+
+export async function addPin(
+  input: NewPinInput,
+  options?: MutationSyncOptions,
+): Promise<PinRecord> {
   const now = Date.now();
+  let record!: PinRecord;
+  let queued = false;
 
-  const record: PinRecord = {
-    ...input,
-    id: createId(),
-    orderIndex: maxOrder + 1,
-    createdAt: now,
-  };
+  await db.transaction('rw', [db.pins, db.sessions, db.syncQueue], async () => {
+    const existing = await db.pins.where('sessionId').equals(input.sessionId).toArray();
+    const maxOrder = existing.reduce((max, p) => Math.max(max, p.orderIndex), 0);
 
-  await db.transaction('rw', db.pins, db.sessions, async () => {
+    record = {
+      ...input,
+      id: createId(),
+      orderIndex: maxOrder + 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+
     await db.pins.put(record);
     await db.sessions.update(input.sessionId, { updatedAt: now });
+    if (!options?.skipSyncQueue) {
+      queued = await enqueueSyncMutationInTx(input.sessionId, record.id, 'upsert');
+    }
   });
 
-  notifyDbChanged('pins', input.sessionId);
+  if (queued) emitLocalMutation(input.sessionId);
+  notifyDbChanged('pins', input.sessionId, Boolean(options?.skipSyncQueue));
   return record;
+}
+
+export async function putPinRecordDirect(
+  pin: PinRecord,
+  options?: MutationSyncOptions,
+): Promise<PinRecord> {
+  let queued = false;
+  await db.transaction('rw', [db.pins, db.sessions, db.syncQueue], async () => {
+    await db.pins.put(pin);
+    await db.sessions.update(pin.sessionId, { updatedAt: Date.now() });
+    if (!options?.skipSyncQueue) {
+      queued = await enqueueSyncMutationInTx(pin.sessionId, pin.id, 'upsert');
+    }
+  });
+
+  if (queued) emitLocalMutation(pin.sessionId);
+  notifyDbChanged('pins', pin.sessionId, Boolean(options?.skipSyncQueue));
+  return pin;
 }
 
 export async function updatePin(
   id: string,
   patch: Partial<Omit<PinRecord, 'id' | 'sessionId'>>,
+  options?: MutationSyncOptions,
 ): Promise<void> {
-  const pin = await db.pins.get(id);
-  if (!pin) return;
-  await db.pins.update(id, patch);
-  await db.sessions.update(pin.sessionId, { updatedAt: Date.now() });
-  notifyDbChanged('pins', pin.sessionId);
+  let sessionId: string | null = null;
+  let queued = false;
+  const now = Date.now();
+
+  await db.transaction('rw', [db.pins, db.sessions, db.syncQueue], async () => {
+    const pin = await db.pins.get(id);
+    if (!pin) return;
+    sessionId = pin.sessionId;
+    await db.pins.update(id, {
+      ...patch,
+      updatedAt: patch.updatedAt ?? now,
+    });
+    await db.sessions.update(pin.sessionId, { updatedAt: now });
+    if (!options?.skipSyncQueue) {
+      queued = await enqueueSyncMutationInTx(pin.sessionId, id, 'upsert');
+    }
+  });
+
+  if (!sessionId) return;
+  if (queued) emitLocalMutation(sessionId);
+  notifyDbChanged('pins', sessionId, Boolean(options?.skipSyncQueue));
 }
 
-export async function deletePin(id: string): Promise<void> {
-  const pin = await db.pins.get(id);
-  if (!pin) return;
-  await db.transaction('rw', db.pins, db.sessions, async () => {
+export async function reindexSessionPins(sessionId: string): Promise<void> {
+  await db.transaction('rw', [db.pins], async () => {
+    const remaining = await db.pins.where('sessionId').equals(sessionId).sortBy('orderIndex');
+    for (let i = 0; i < remaining.length; i++) {
+      const item = remaining[i]!;
+      if (item.orderIndex !== i + 1) {
+        await db.pins.update(item.id, { orderIndex: i + 1 });
+      }
+    }
+  });
+}
+
+export async function deletePin(id: string, options?: MutationSyncOptions): Promise<void> {
+  let sessionId: string | null = null;
+  let queued = false;
+
+  await db.transaction('rw', [db.pins, db.sessions, db.syncQueue], async () => {
+    const pin = await db.pins.get(id);
+    if (!pin) return;
+    sessionId = pin.sessionId;
     await db.pins.delete(id);
     const remaining = await db.pins.where('sessionId').equals(pin.sessionId).sortBy('orderIndex');
     for (let i = 0; i < remaining.length; i++) {
@@ -161,16 +357,35 @@ export async function deletePin(id: string): Promise<void> {
       }
     }
     await db.sessions.update(pin.sessionId, { updatedAt: Date.now() });
+    if (!options?.skipSyncQueue) {
+      queued = await enqueueSyncMutationInTx(pin.sessionId, id, 'delete');
+    }
   });
-  notifyDbChanged('pins', pin.sessionId);
+
+  if (!sessionId) return;
+  if (queued) emitLocalMutation(sessionId);
+  notifyDbChanged('pins', sessionId, Boolean(options?.skipSyncQueue));
 }
 
-export async function clearPinsBySession(sessionId: string): Promise<void> {
-  await db.transaction('rw', db.pins, db.sessions, async () => {
+export async function clearPinsBySession(
+  sessionId: string,
+  options?: MutationSyncOptions,
+): Promise<void> {
+  let queued = false;
+  await db.transaction('rw', [db.pins, db.sessions, db.syncQueue], async () => {
+    const existingPins = await db.pins.where('sessionId').equals(sessionId).toArray();
     await db.pins.where('sessionId').equals(sessionId).delete();
     await db.sessions.update(sessionId, { updatedAt: Date.now() });
+    if (!options?.skipSyncQueue) {
+      for (const pin of existingPins) {
+        const added = await enqueueSyncMutationInTx(sessionId, pin.id, 'delete');
+        if (added) queued = true;
+      }
+    }
   });
-  notifyDbChanged('pins', sessionId);
+
+  if (queued) emitLocalMutation(sessionId);
+  notifyDbChanged('pins', sessionId, Boolean(options?.skipSyncQueue));
 }
 
 export async function listPinsBySession(sessionId: string): Promise<PinRecord[]> {

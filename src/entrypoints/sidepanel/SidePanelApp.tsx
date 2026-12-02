@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
   Bookmark,
   Check,
+  CheckCircle2,
   Copy,
   Crosshair,
   ExternalLink,
@@ -17,7 +18,15 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  User,
+  Wrench,
+  X,
 } from 'lucide-preact';
+import type {
+  RemoteDeleteUndoSummary,
+  SessionSyncStatusSummary,
+  SyncConflictRecord,
+} from '@/core/google-sheets/types';
 import { useZSpectI18n } from '@/core/i18n';
 import {
   buildIdeDeepLink,
@@ -59,6 +68,8 @@ import type {
   SessionRecord,
   ZSpectRuntimeMessage,
 } from '@/types/zspect';
+import { GoogleSheetsStatusStrip, GoogleSheetsSyncCard } from './GoogleSheetsPanel';
+import { SessionModal, type SidePanelModalState } from './SessionModal';
 
 function ZSpectLogoIcon({ className = 'w-5 h-5' }: { className?: string }) {
   return (
@@ -123,12 +134,32 @@ function PinCard({
   onNotify: (msg: string) => void;
 }) {
   const imgUrl = useBlobUrl(pin.croppedImageBlob);
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
+  const assigneeInputRef = useRef<HTMLInputElement>(null);
+  const devNoteInputRef = useRef<HTMLInputElement>(null);
   const [noteDraft, setNoteDraft] = useState(pin.note);
+  const [assigneeDraft, setAssigneeDraft] = useState(pin.assignee ?? '');
+  const [devNoteDraft, setDevNoteDraft] = useState(pin.devNote ?? '');
   const [showLogs, setShowLogs] = useState(false);
 
+  // Sync remote updates into input drafts only when that input is NOT actively focused
   useEffect(() => {
-    setNoteDraft(pin.note);
+    if (noteInputRef.current !== document.activeElement) {
+      setNoteDraft(pin.note);
+    }
   }, [pin.note]);
+
+  useEffect(() => {
+    if (assigneeInputRef.current !== document.activeElement) {
+      setAssigneeDraft(pin.assignee ?? '');
+    }
+  }, [pin.assignee]);
+
+  useEffect(() => {
+    if (devNoteInputRef.current !== document.activeElement) {
+      setDevNoteDraft(pin.devNote ?? '');
+    }
+  }, [pin.devNote]);
 
   const refMap = useMemo(() => new Map(references.map((r) => [r.id, r])), [references]);
 
@@ -160,25 +191,37 @@ function PinCard({
   const errorCount =
     (pin.flightCapsule?.consoleErrors.length ?? 0) +
     (pin.flightCapsule?.networkIssues.length ?? 0);
+  const isResolved = pin.status === 'resolved';
 
   return (
-    <article class="zs-card zs-anim-card p-2.5 flex flex-col gap-2">
+    <article
+      class={`zs-card zs-anim-card p-2.5 flex flex-col gap-2 ${
+        isResolved ? 'opacity-85' : ''
+      }`}
+    >
       {/* Compact Header Row */}
       <div class="flex items-center justify-between gap-1.5">
         <div class="flex items-center gap-1.5 min-w-0">
           <span
-            class={`w-5 h-5 rounded-[6px] text-white text-[11px] font-semibold flex items-center justify-center shrink-0 ${
-              pin.severity === 'critical' || pin.severity === 'high'
-                ? 'bg-[#b64400]'
-                : 'bg-[#0071e3]'
+            class={`h-5 min-w-5 px-1 rounded-[6px] text-white text-[11px] font-semibold flex items-center justify-center gap-0.5 shrink-0 ${
+              isResolved
+                ? 'bg-[#248a3d]'
+                : pin.severity === 'critical' || pin.severity === 'high'
+                  ? 'bg-[#b64400]'
+                  : 'bg-[#0071e3]'
             }`}
           >
-            #{pin.orderIndex}
+            {isResolved ? <Check size={11} strokeWidth={2.8} /> : `#${pin.orderIndex}`}
           </span>
           <span class="text-[11px] font-semibold uppercase tracking-tight truncate">
             {pin.type}
           </span>
-          {(pin.severity === 'critical' || pin.severity === 'high') && (
+          {pin.isUnpinned && (
+            <span class="px-1.5 py-0.2 rounded-[4px] zs-subtle-box text-[9.5px] font-semibold uppercase zs-muted shrink-0">
+              {t.unpinnedBadge}
+            </span>
+          )}
+          {(pin.severity === 'critical' || pin.severity === 'high') && !isResolved && (
             <span class="zs-status-urgent text-[10.5px] uppercase shrink-0">{pin.severity}</span>
           )}
         </div>
@@ -198,14 +241,16 @@ function PinCard({
             <option value="resolved">Done</option>
           </select>
 
-          <button
-            type="button"
-            title={t.scrollToPinTooltip}
-            onClick={() => void handleJumpToElement()}
-            class="w-6 h-6 flex items-center justify-center zs-icon-btn zs-muted zs-pressable cursor-pointer"
-          >
-            <LocateFixed size={13} />
-          </button>
+          {!pin.isUnpinned && (
+            <button
+              type="button"
+              title={t.scrollToPinTooltip}
+              onClick={() => void handleJumpToElement()}
+              class="w-6 h-6 flex items-center justify-center zs-icon-btn zs-muted zs-pressable cursor-pointer"
+            >
+              <LocateFixed size={13} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -238,29 +283,35 @@ function PinCard({
       )}
 
       {/* Component / File / Page Metadata */}
-      <div class="zs-subtle-box rounded-[8px] px-2.5 py-1.5 text-[11px] flex flex-col gap-0.5">
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-medium truncate" title={pin.selector}>
-            {pin.frameworkMeta.componentName
-              ? `<${pin.frameworkMeta.componentName}> (${pin.frameworkMeta.framework})`
-              : pin.selector}
-          </span>
-          {pin.frameworkMeta.sourceLocation && (
-            <a
-              href={buildIdeDeepLink(pin.frameworkMeta.sourceLocation, ide)}
-              class="zs-link text-[11px] flex items-center gap-0.5 font-medium shrink-0"
-            >
-              {ide} <ExternalLink size={10} />
-            </a>
+      {(!pin.isUnpinned || pin.pageUrl || (pin.selector && pin.selector !== 'unpinned-sheet-row')) && (
+        <div class="zs-subtle-box rounded-[8px] px-2.5 py-1.5 text-[11px] flex flex-col gap-0.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-medium truncate" title={pin.selector}>
+              {pin.frameworkMeta.componentName
+                ? `<${pin.frameworkMeta.componentName}> (${pin.frameworkMeta.framework})`
+                : pin.selector}
+            </span>
+            {pin.frameworkMeta.sourceLocation && (
+              <a
+                href={buildIdeDeepLink(pin.frameworkMeta.sourceLocation, ide)}
+                class="zs-link text-[11px] flex items-center gap-0.5 font-medium shrink-0"
+              >
+                {ide} <ExternalLink size={10} />
+              </a>
+            )}
+          </div>
+          {pin.pageUrl && (
+            <div class="zs-muted truncate text-[10.5px]" title={pin.pageUrl}>
+              {pin.pageUrl}
+              {pin.viewport.width > 0 ? ` · ${pin.viewport.width}×${pin.viewport.height}` : ''}
+            </div>
           )}
         </div>
-        <div class="zs-muted truncate text-[10.5px]" title={pin.pageUrl}>
-          {pin.pageUrl} · {pin.viewport.width}×{pin.viewport.height}
-        </div>
-      </div>
+      )}
 
       {/* Editable Feedback Note */}
       <textarea
+        ref={noteInputRef}
         rows={2}
         value={noteDraft}
         data-gramm="false"
@@ -276,6 +327,48 @@ function PinCard({
         placeholder={t.notePlaceholder}
         class="zs-textarea"
       />
+
+      {/* Compact 2-Way Sync Fields: Assignee + Dev Note */}
+      <div class="grid grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] gap-1.5">
+        <div class="relative min-w-0">
+          <User size={11} class="absolute left-2 top-1/2 -translate-y-1/2 zs-muted pointer-events-none" />
+          <input
+            ref={assigneeInputRef}
+            type="text"
+            value={assigneeDraft}
+            data-gramm="false"
+            spellcheck={false}
+            onInput={(e) => setAssigneeDraft((e.target as HTMLInputElement).value)}
+            onBlur={() => {
+              const cleaned = assigneeDraft.trim();
+              if (cleaned !== (pin.assignee ?? '')) {
+                void updatePin(pin.id, { assignee: cleaned || undefined }).then(onReload);
+              }
+            }}
+            placeholder={t.assigneePlaceholder}
+            class="w-full h-6.5 zs-input-subtle pl-6 pr-2 text-[11px]"
+          />
+        </div>
+        <div class="relative min-w-0">
+          <Wrench size={11} class="absolute left-2 top-1/2 -translate-y-1/2 zs-muted pointer-events-none" />
+          <input
+            ref={devNoteInputRef}
+            type="text"
+            value={devNoteDraft}
+            data-gramm="false"
+            spellcheck={false}
+            onInput={(e) => setDevNoteDraft((e.target as HTMLInputElement).value)}
+            onBlur={() => {
+              const cleaned = devNoteDraft.trim();
+              if (cleaned !== (pin.devNote ?? '')) {
+                void updatePin(pin.id, { devNote: cleaned || undefined }).then(onReload);
+              }
+            }}
+            placeholder={t.devNotePlaceholder}
+            class="w-full h-6.5 zs-input-subtle pl-6 pr-2 text-[11px]"
+          />
+        </div>
+      </div>
 
       {/* VisBug Before -> After Diff Preview */}
       {pin.visualDiff && (
@@ -490,22 +583,58 @@ export function SidePanelApp() {
   // Filters & Preferences
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | PinType>('all');
+  const [hideDone, setHideDone] = useState(false);
   const [ideTarget, setIdeTarget] = useState<IdeTarget>('cursor');
   const [density, setDensity] = useState<PromptDensity>('standard');
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [restrictedTabNotice, setRestrictedTabNotice] = useState(false);
+  const [modalState, setModalState] = useState<SidePanelModalState | null>(null);
+
+  // Google Sheets Sync State & Actionable Toasts
+  const [syncStatus, setSyncStatus] = useState<SessionSyncStatusSummary | null>(null);
+  const [syncQuickBusy, setSyncQuickBusy] = useState<string | null>(null);
+  const [conflictQueue, setConflictQueue] = useState<SyncConflictRecord[]>([]);
+  const [activeUndoDelete, setActiveUndoDelete] = useState<RemoteDeleteUndoSummary | null>(null);
+  const activeSessionIdRef = useRef<string | undefined>(undefined);
+  const conflictTimerRef = useRef<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+  const activeConflict = conflictQueue[0] ?? null;
 
   const notify = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2200);
+    }, 2400);
+  };
+
+  const refreshSyncStatus = async (sessionId?: string) => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    const targetSessionId = sessionId ?? activeSessionIdRef.current;
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'ZSPECT_SHEETS_GET_STATUS',
+        sessionId: targetSessionId,
+      } satisfies ZSpectRuntimeMessage)) as {
+        ok?: boolean;
+        status?: SessionSyncStatusSummary;
+      };
+      if (
+        res?.ok &&
+        res.status &&
+        (!activeSessionIdRef.current || res.status.sessionId === activeSessionIdRef.current)
+      ) {
+        setSyncStatus(res.status);
+      }
+    } catch {
+      // Ignore if background restarting
+    }
   };
 
   const loadWorkspace = async () => {
     const active = await ensureActiveSession();
+    activeSessionIdRef.current = active.id;
     const [allSessions, sessionPins, allRefs] = await Promise.all([
       listSessions(),
       listPinsBySession(active.id),
@@ -515,7 +644,54 @@ export function SidePanelApp() {
     setSessions(allSessions);
     setPins(sessionPins);
     setReferences(allRefs);
+    void refreshSyncStatus(active.id);
   };
+
+  // Presence port for Adaptive Smart Polling (auto-reconnects if MV3 service worker restarts)
+  useEffect(() => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.connect) return;
+    let cancelled = false;
+    let port: chrome.runtime.Port | null = null;
+    let reconnectTimer: number | null = null;
+
+    const postVisibility = () => {
+      try {
+        port?.postMessage({ foreground: document.visibilityState === 'visible' });
+      } catch {
+        // Port disconnected
+      }
+    };
+
+    const connectPort = () => {
+      if (cancelled) return;
+      try {
+        const nextPort = chrome.runtime.connect({ name: 'zspect-sidepanel' });
+        port = nextPort;
+        postVisibility();
+        nextPort.onDisconnect.addListener(() => {
+          if (port === nextPort) port = null;
+          if (!cancelled) {
+            reconnectTimer = window.setTimeout(connectPort, 1500);
+          }
+        });
+      } catch {
+        // Extension context invalidated
+      }
+    };
+
+    connectPort();
+    document.addEventListener('visibilitychange', postVisibility);
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      document.removeEventListener('visibilitychange', postVisibility);
+      try {
+        port?.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
 
   useEffect(() => {
     void loadWorkspace();
@@ -523,13 +699,98 @@ export function SidePanelApp() {
     const listener = (msg: ZSpectRuntimeMessage) => {
       if (msg?.type === 'ZSPECT_DB_UPDATED') {
         void loadWorkspace();
+      } else if (msg?.type === 'ZSPECT_SYNC_STATE_UPDATED') {
+        const currentId = activeSessionIdRef.current;
+        if (!msg.sessionId || !currentId || msg.sessionId === currentId) {
+          void refreshSyncStatus(currentId);
+        }
+      } else if (msg?.type === 'ZSPECT_SYNC_EVENT') {
+        const evt = msg.event;
+        if (evt.kind === 'conflict') {
+          setConflictQueue((prev) => [...prev.slice(-4), evt.conflict]);
+          if (conflictTimerRef.current) window.clearTimeout(conflictTimerRef.current);
+          conflictTimerRef.current = window.setTimeout(() => setConflictQueue([]), 12000);
+        } else if (evt.kind === 'remote-deleted') {
+          setActiveUndoDelete(evt.summary);
+          if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+          undoTimerRef.current = window.setTimeout(() => setActiveUndoDelete(null), 9000);
+        } else if (evt.kind === 'pulled-manual-rows') {
+          notify(`+${evt.count} ${t.sheetsManualPullToast}`);
+        } else if (evt.kind === 'sync-error') {
+          notify(evt.message);
+        }
       }
     };
     if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
       chrome.runtime.onMessage.addListener(listener);
       return () => chrome.runtime.onMessage.removeListener(listener);
     }
-  }, []);
+  }, [t]);
+
+  const handleQuickSyncNow = async () => {
+    if (!currentSession) return;
+    setSyncQuickBusy('sync');
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'ZSPECT_SHEETS_SYNC_NOW',
+        sessionId: currentSession.id,
+      } satisfies ZSpectRuntimeMessage)) as {
+        ok?: boolean;
+        status?: SessionSyncStatusSummary;
+        error?: string;
+      };
+      if (res?.ok && res.status) {
+        setSyncStatus(res.status);
+        await loadWorkspace();
+      } else if (res?.error) {
+        notify(res.error);
+      }
+    } finally {
+      setSyncQuickBusy(null);
+    }
+  };
+
+  const handleRestoreConflictLocal = async () => {
+    if (!activeConflict) return;
+    const target = activeConflict;
+    setConflictQueue((prev) => prev.filter((item) => item.id !== target.id));
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'ZSPECT_SHEETS_RESTORE_CONFLICT',
+        sessionId: target.sessionId,
+        pinId: target.pinId,
+        fields: target.fields,
+      } satisfies ZSpectRuntimeMessage)) as { ok?: boolean; error?: string };
+      if (res?.ok) {
+        notify(t.sheetsRestoredLocalToast);
+        await loadWorkspace();
+      } else if (res?.error) {
+        notify(res.error);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleUndoRemoteDelete = async () => {
+    if (!activeUndoDelete) return;
+    const target = activeUndoDelete;
+    setActiveUndoDelete(null);
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'ZSPECT_SHEETS_UNDO_DELETE',
+        undoToken: target.undoToken,
+      } satisfies ZSpectRuntimeMessage)) as { ok?: boolean; error?: string };
+      if (res?.ok) {
+        notify(t.sheetsUndoneToast);
+        await loadWorkspace();
+      } else if (res?.error) {
+        notify(res.error);
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleToggleInspectOnActiveTab = async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -562,8 +823,14 @@ export function SidePanelApp() {
     }
   };
 
+  const donePinsCount = useMemo(
+    () => pins.filter((p) => p.status === 'resolved').length,
+    [pins],
+  );
+
   const filteredPins = useMemo(() => {
     return pins.filter((p) => {
+      if (hideDone && p.status === 'resolved') return false;
       if (typeFilter !== 'all' && p.type !== typeFilter) return false;
       if (!searchQuery.trim()) return true;
       const q = searchQuery.toLowerCase();
@@ -571,10 +838,12 @@ export function SidePanelApp() {
         p.note.toLowerCase().includes(q) ||
         p.pageUrl.toLowerCase().includes(q) ||
         p.selector.toLowerCase().includes(q) ||
+        (p.assignee?.toLowerCase().includes(q) ?? false) ||
+        (p.devNote?.toLowerCase().includes(q) ?? false) ||
         (p.frameworkMeta.componentName?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [pins, typeFilter, searchQuery]);
+  }, [pins, hideDone, typeFilter, searchQuery]);
 
   const hasAnyPinImage = useMemo(
     () => filteredPins.some((p) => Boolean(p.croppedImageBlob)),
@@ -729,14 +998,41 @@ export function SidePanelApp() {
           {currentSession && (
             <button
               type="button"
+              title={t.sheetsTitle}
+              onClick={() => setActiveTab('export')}
+              class="relative zs-btn-outline zs-pressable w-7 h-7 p-0 shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet
+                size={12.5}
+                class={syncStatus?.linked ? 'text-[#248a3d]' : 'zs-muted'}
+              />
+              {syncStatus?.linked && (
+                <span
+                  class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-white"
+                  style={{
+                    backgroundColor:
+                      syncStatus.status === 'error' || syncStatus.status === 'auth-expired'
+                        ? '#b64400'
+                        : syncStatus.status === 'syncing'
+                          ? '#0071e3'
+                          : '#248a3d',
+                  }}
+                />
+              )}
+            </button>
+          )}
+
+          {currentSession && (
+            <button
+              type="button"
               title={t.sessionNameLabel}
-              onClick={async () => {
-                const nextName = window.prompt(t.sessionNameLabel, currentSession.title);
-                if (nextName && nextName.trim() !== currentSession.title) {
-                  await renameSession(currentSession.id, nextName.trim());
-                  await loadWorkspace();
-                }
-              }}
+              onClick={() =>
+                setModalState({
+                  kind: 'rename',
+                  sessionId: currentSession.id,
+                  currentTitle: currentSession.title,
+                })
+              }
               class="zs-btn-outline zs-pressable w-7 h-7 p-0 shrink-0 zs-muted cursor-pointer"
             >
               <Pencil size={12} />
@@ -746,16 +1042,7 @@ export function SidePanelApp() {
           <button
             type="button"
             title={t.newSessionTooltip}
-            onClick={async () => {
-              const name = window.prompt(
-                t.newSessionPrompt,
-                `QA Session — ${new Date().toISOString().slice(0, 10)}`,
-              );
-              if (name !== null) {
-                await createSession(name);
-                await loadWorkspace();
-              }
-            }}
+            onClick={() => setModalState({ kind: 'create' })}
             class="zs-btn-outline zs-pressable w-7 h-7 p-0 shrink-0 cursor-pointer"
           >
             <Plus size={13} />
@@ -765,12 +1052,13 @@ export function SidePanelApp() {
             <button
               type="button"
               title={t.deleteSessionTooltip}
-              onClick={async () => {
-                if (window.confirm(t.deleteSessionConfirm)) {
-                  await deleteSession(currentSession.id);
-                  await loadWorkspace();
-                }
-              }}
+              onClick={() =>
+                setModalState({
+                  kind: 'delete',
+                  sessionId: currentSession.id,
+                  currentTitle: currentSession.title,
+                })
+              }
               class="zs-btn-outline zs-pressable w-7 h-7 p-0 shrink-0 zs-muted hover:text-[#ff453a] cursor-pointer"
             >
               <Trash2 size={12} />
@@ -820,52 +1108,83 @@ export function SidePanelApp() {
       <main class="flex-1 p-2.5 flex flex-col gap-2 min-w-0">
         {activeTab === 'pins' && (
           <>
-            {/* Compact Search & Filter Row (30px) */}
-            <div class="flex items-center gap-1.5 min-w-0">
-              <div class="relative flex-1 min-w-0">
-                <Search
-                  size={13}
-                  class="absolute left-2.5 top-1/2 -translate-y-1/2 zs-muted"
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
-                  placeholder={t.searchPlaceholder}
-                  class="w-full h-7.5 zs-input pl-7.5 pr-2.5 text-[12px]"
-                />
+            {/* Live Google Sheets Status Strip (only when linked) */}
+            <GoogleSheetsStatusStrip
+              syncStatus={syncStatus}
+              busyAction={syncQuickBusy}
+              t={t}
+              onSyncNow={() => void handleQuickSyncNow()}
+              onOpenSettingsTab={() => setActiveTab('export')}
+            />
+
+            {/* Compact Search & Filter Row */}
+            <div class="flex flex-col gap-1.5 min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <div class="relative flex-1 min-w-0">
+                  <Search
+                    size={13}
+                    class="absolute left-2.5 top-1/2 -translate-y-1/2 zs-muted"
+                  />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+                    placeholder={t.searchPlaceholder}
+                    class="w-full h-7.5 zs-input pl-7.5 pr-2.5 text-[12px]"
+                  />
+                </div>
+
+                <select
+                  value={typeFilter}
+                  onChange={(e) =>
+                    setTypeFilter((e.target as HTMLSelectElement).value as 'all' | PinType)
+                  }
+                  class="h-7.5 shrink-0 max-w-[104px] zs-input zs-select pl-2 text-[11.5px] truncate"
+                >
+                  <option value="all">{t.filterAll}</option>
+                  <option value="bug">{t.filterBug}</option>
+                  <option value="ui-polish">{t.filterUiPolish}</option>
+                  <option value="visual-tweak">{t.filterVisualTweak}</option>
+                  <option value="a11y">{t.filterA11y}</option>
+                  <option value="copy">{t.filterCopy}</option>
+                  <option value="design-diff">{t.filterDesignDiff}</option>
+                </select>
               </div>
 
-              <select
-                value={typeFilter}
-                onChange={(e) =>
-                  setTypeFilter((e.target as HTMLSelectElement).value as 'all' | PinType)
-                }
-                class="h-7.5 shrink-0 max-w-[108px] zs-input zs-select pl-2.5 text-[11.5px] truncate"
-              >
-                <option value="all">{t.filterAll}</option>
-                <option value="bug">{t.filterBug}</option>
-                <option value="ui-polish">{t.filterUiPolish}</option>
-                <option value="visual-tweak">{t.filterVisualTweak}</option>
-                <option value="a11y">{t.filterA11y}</option>
-                <option value="copy">{t.filterCopy}</option>
-                <option value="design-diff">{t.filterDesignDiff}</option>
-              </select>
-
+              {/* Compact Secondary Action Strip: Hide Done Toggle + Clear All */}
               {pins.length > 0 && (
-                <button
-                  type="button"
-                  title={t.clearAllPinsTooltip}
-                  onClick={() => void handleClearAllPins()}
-                  class={`h-7.5 shrink-0 px-2.5 gap-1 rounded-[8px] text-[11.5px] font-medium inline-flex items-center justify-center whitespace-nowrap cursor-pointer zs-pressable ${
-                    confirmClearAll
-                      ? 'bg-[#ff3b30] text-white border border-transparent'
-                      : 'zs-btn-outline zs-muted hover:!text-[#ff3b30] hover:!border-[#ff3b30]'
-                  }`}
-                >
-                  <Trash2 size={12} />
-                  <span>{confirmClearAll ? t.confirmClearBtn : t.clearAllBtn}</span>
-                </button>
+                <div class="flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    title={t.hideDoneTooltip}
+                    onClick={() => setHideDone((h) => !h)}
+                    class={`h-6.5 px-2 gap-1 rounded-[7px] text-[11px] font-medium inline-flex items-center whitespace-nowrap cursor-pointer zs-pressable ${
+                      hideDone
+                        ? 'bg-[#248a3d]/15 text-[#248a3d] border border-[#248a3d]/35'
+                        : 'zs-btn-outline zs-muted'
+                    }`}
+                  >
+                    <CheckCircle2 size={11.5} />
+                    <span>
+                      {t.hideDoneLabel}
+                      {donePinsCount > 0 ? ` (${donePinsCount})` : ''}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    title={t.clearAllPinsTooltip}
+                    onClick={() => void handleClearAllPins()}
+                    class={`h-6.5 shrink-0 px-2 gap-1 rounded-[7px] text-[11px] font-medium inline-flex items-center justify-center whitespace-nowrap cursor-pointer zs-pressable ${
+                      confirmClearAll
+                        ? 'bg-[#ff3b30] text-white border border-transparent'
+                        : 'zs-btn-outline zs-muted hover:!text-[#ff3b30] hover:!border-[#ff3b30]'
+                    }`}
+                  >
+                    <Trash2 size={11.5} />
+                    <span>{confirmClearAll ? t.confirmClearBtn : t.clearAllBtn}</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -874,9 +1193,11 @@ export function SidePanelApp() {
                 <div class="w-8 h-8 rounded-[8px] zs-subtle-box flex items-center justify-center">
                   <Crosshair size={16} class="zs-muted" />
                 </div>
-                <div class="text-[13px] font-semibold">{t.emptyPinsTitle}</div>
+                <div class="text-[13px] font-semibold">
+                  {pins.length > 0 ? t.filteredEmptyPinsTitle : t.emptyPinsTitle}
+                </div>
                 <p class="text-[11.5px] zs-muted m-0 max-w-[240px] leading-relaxed">
-                  {t.emptyPinsDesc}
+                  {pins.length > 0 ? t.filteredEmptyPinsDesc : t.emptyPinsDesc}
                 </p>
               </div>
             ) : (
@@ -925,7 +1246,21 @@ export function SidePanelApp() {
 
         {activeTab === 'export' && (
           <>
-            {/* 1. Compact Single-Row Preferences Strip (IDE + Theme + Language) */}
+            {/* 1. Google Sheets 2-Way Realtime Sync */}
+            <GoogleSheetsSyncCard
+              session={currentSession}
+              locale={locale}
+              t={t}
+              syncStatus={syncStatus}
+              onStatusChange={setSyncStatus}
+              onNotify={notify}
+              onWorkspaceReload={() => void loadWorkspace()}
+              onRequestUnlink={(sessionId, spreadsheetName) =>
+                setModalState({ kind: 'unlink-sheet', sessionId, spreadsheetName })
+              }
+            />
+
+            {/* 2. Compact Single-Row Preferences Strip (IDE) */}
             <section class="zs-card zs-anim-card px-3 py-2 flex items-center justify-between gap-2">
               <span class="text-[12px] font-medium zs-muted whitespace-nowrap">
                 {t.openSourceIdeLabel}
@@ -943,7 +1278,7 @@ export function SidePanelApp() {
               </select>
             </section>
 
-            {/* 2. AI Prompt & Image Clipboard Studio */}
+            {/* 3. AI Prompt & Image Clipboard Studio */}
             <section class="zs-card zs-anim-card p-3 flex flex-col gap-2">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-1.5 min-w-0">
@@ -1004,7 +1339,7 @@ export function SidePanelApp() {
               </div>
             </section>
 
-            {/* 3. Export Report Card (.xlsx, .md, .zip) */}
+            {/* 4. Export Report Card (.xlsx, .md, .zip) */}
             <section class="zs-card zs-anim-card p-3 flex flex-col gap-2">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[12.5px] font-semibold truncate">
@@ -1052,11 +1387,114 @@ export function SidePanelApp() {
         )}
       </main>
 
-      {toast && (
-        <div class="fixed bottom-3 left-3 right-3 zs-frosted-hud zs-anim-dock px-3 py-1.5 text-center text-[11.5px] font-medium truncate">
-          {toast}
+      {/* Non-blocking Actionable Toasts (Conflict Restore Local & Remote Delete Undo) */}
+      {(activeConflict || activeUndoDelete || toast) && (
+        <div class="fixed bottom-3 left-2.5 right-2.5 z-40 flex flex-col gap-1.5 pointer-events-none">
+          {activeConflict && (
+            <div class="zs-popover-surface zs-anim-dock px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto text-[11px]">
+              <div class="min-w-0 flex-1">
+                <span class="font-semibold">
+                  {t.sheetsConflictToastPrefix} #{activeConflict.orderIndex}
+                </span>{' '}
+                <span class="zs-muted">
+                  ({activeConflict.fields.map((f) => f.field).join(', ')})
+                  {conflictQueue.length > 1 ? ` · +${conflictQueue.length - 1}` : ''}
+                </span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleRestoreConflictLocal()}
+                  class="zs-btn-primary zs-pressable h-6 px-2 text-[10.5px] cursor-pointer"
+                >
+                  {t.sheetsRestoreLocalBtn}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() =>
+                    setConflictQueue((prev) => prev.filter((item) => item.id !== activeConflict.id))
+                  }
+                  class="w-5 h-5 flex items-center justify-center zs-icon-btn zs-muted cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeUndoDelete && (
+            <div class="zs-popover-surface zs-anim-dock px-3 py-2 flex items-center justify-between gap-2 pointer-events-auto text-[11px]">
+              <div class="min-w-0 flex-1 truncate">
+                <span class="font-semibold">
+                  {activeUndoDelete.pins.length === 1
+                    ? `#${activeUndoDelete.pins[0]!.orderIndex}`
+                    : `${activeUndoDelete.pins.length} pins`}
+                </span>{' '}
+                <span class="zs-muted">{t.sheetsRemoteDeleteToast}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleUndoRemoteDelete()}
+                  class="zs-btn-primary zs-pressable h-6 px-2.5 text-[10.5px] cursor-pointer"
+                >
+                  {t.sheetsUndoBtn}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss"
+                  onClick={() => setActiveUndoDelete(null)}
+                  class="w-5 h-5 flex items-center justify-center zs-icon-btn zs-muted cursor-pointer"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {toast && (
+            <div class="zs-frosted-hud zs-anim-dock px-3 py-1.5 text-center text-[11.5px] font-medium truncate pointer-events-auto">
+              {toast}
+            </div>
+          )}
         </div>
       )}
+
+      <SessionModal
+        modal={modalState}
+        t={t}
+        onClose={() => setModalState(null)}
+        onCreateSession={async (title) => {
+          await createSession(title);
+          await loadWorkspace();
+        }}
+        onRenameSession={async (sessionId, title) => {
+          await renameSession(sessionId, title);
+          await loadWorkspace();
+        }}
+        onDeleteSession={async (sessionId) => {
+          await deleteSession(sessionId);
+          await loadWorkspace();
+        }}
+        onConfirmUnlinkSheet={async (sessionId) => {
+          const res = (await chrome.runtime.sendMessage({
+            type: 'ZSPECT_SHEETS_UNLINK',
+            sessionId,
+          } satisfies ZSpectRuntimeMessage)) as {
+            ok?: boolean;
+            status?: SessionSyncStatusSummary;
+            error?: string;
+          };
+          if (res?.ok) {
+            if (res.status) setSyncStatus(res.status);
+            await loadWorkspace();
+            notify(t.sheetsUnlinkedToast);
+          } else if (res?.error) {
+            notify(res.error);
+          }
+        }}
+      />
     </div>
   );
 }

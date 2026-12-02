@@ -486,6 +486,7 @@ const DOCS_NAV = [
         ],
       },
       { slug: 'output', label: 'Output', path: 'docs/output/', tag: '.xlsx + AI' },
+      { slug: 'google-sheets', label: 'Google Sheets Sync', path: 'docs/google-sheets/', tag: '2-Way' },
     ],
   },
   {
@@ -755,7 +756,7 @@ npm run build</code></pre>
     title: 'Output & Exports',
     subtitle: 'How ZSpect structures visual feedback for AI coding agents and QA spreadsheets.',
     prev: { label: 'Features', path: 'docs/features/' },
-    next: { label: 'VisBug Toolkit', path: 'docs/visbug/' },
+    next: { label: 'Google Sheets Sync', path: 'docs/google-sheets/' },
     bodyHtml: `
       <p>Inside the Side Panel's <strong>AI &amp; Export</strong> tab, ZSpect compiles your active session into token-budgeted AI prompts or downloadable QA deliverables. Click the density tabs below to compare prompt formats:</p>
 
@@ -813,7 +814,54 @@ npm run build</code></pre>
         <li><span class="tool-kbd">.zip</span><span><strong>Markdown + Images Archive</strong> — Contains <code>report.md</code>, <code>screenshots/pin-01.png...</code>, and <code>references/ref-*.png</code>.</span></li>
         <li><span class="tool-kbd">.md</span><span><strong>Standalone Markdown Report</strong> — Lightweight single-file bug report for GitHub Issues, Linear, or Notion.</span></li>
         <li><span class="tool-kbd">PNG</span><span><strong>Composite Image Sheet</strong> — Renders all session pins onto a clean visual contact sheet copied straight to your clipboard.</span></li>
+        <li><span class="tool-kbd">Sheets</span><span><strong>2-Way Realtime Google Sheets Sync</strong> — Live bi-directional sync with no backend server, hidden <code>_pin_id</code> metadata, and Google Drive screenshot uploads. See <a href="../google-sheets/">Google Sheets Sync</a>.</span></li>
       </ul>
+    `,
+  },
+  {
+    outFile: 'docs/google-sheets/index.html',
+    slug: 'google-sheets',
+    relRoot: '../../',
+    title: 'Google Sheets 2-Way Realtime Sync',
+    subtitle: 'Pure-extension bi-directional sync between ZSpect QA Sessions and Google Sheets—zero backend server.',
+    prev: { label: 'Output', path: 'docs/output/' },
+    next: { label: 'VisBug Toolkit', path: 'docs/visbug/' },
+    bodyHtml: `
+      <p><strong>ZSpect</strong> syncs QA sessions directly with Google Sheets straight from your browser—compatible with <strong>Chrome, Microsoft Edge, Arc, and Brave</strong>—with <strong>no intermediary backend server</strong>. It requests only the narrow <code>https://www.googleapis.com/auth/drive.file</code> scope, meaning ZSpect can only access spreadsheets and screenshot folders it creates or that you explicitly pick.</p>
+
+      <h2 class="docs-rule-h2">Quick Start</h2>
+      <ol class="docs-steps">
+        <li><span class="step-num">1.</span><span>Open the <strong>Side Panel</strong> → <strong>AI &amp; Export</strong> tab (or click the green Spreadsheet button beside your Session selector).</span></li>
+        <li><span class="step-num">2.</span><span>Click <strong>Sign in with Google</strong> and grant <code>drive.file</code> access.</span></li>
+        <li><span class="step-num">3.</span><span>Choose <strong>Create New Sheet</strong> (1-click 2-tab workbook: <em>Feedback &amp; Bug List</em> + <em>Technical Context</em>) OR click <strong>Pick Existing</strong> to attach any tab inside an existing Spreadsheet via Google Picker.</span></li>
+      </ol>
+
+      <h2 class="docs-rule-h2">2-Way Sync Rules &amp; Safety</h2>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">6 Fields</span><span><strong>Full 2-Way Sync</strong> — <code>Status</code>, <code>Severity</code>, <code>Type</code>, <code>Note</code>, <code>Assignee</code>, and <code>Dev Note</code> sync in both directions.</span></li>
+        <li><span class="tool-kbd">_pin_id</span><span><strong>Sort &amp; Filter Safe</strong> — Hidden metadata columns (<code>_pin_id</code>, <code>_updated_at</code>) preserve stable row identity even when your team sorts or filters rows in Google Sheets.</span></li>
+        <li><span class="tool-kbd">Manual</span><span><strong>Manual Sheet Rows</strong> — Rows added directly in Google Sheets without a <code>_pin_id</code> are automatically pulled into the Side Panel as unpinned <code>Sheet</code> items and assigned a <code>_pin_id</code> back to the Sheet.</span></li>
+        <li><span class="tool-kbd">Undo</span><span><strong>Safe Remote Deletes</strong> — Deleting a row in Google Sheets deletes the corresponding Pin in ZSpect and surfaces a non-blocking toast with a 1-click <strong>Undo</strong> button.</span></li>
+        <li><span class="tool-kbd">3-Way</span><span><strong>Field-Level 3-Way Merge</strong> — Non-overlapping edits merge automatically; if the exact same cell is edited on both sides simultaneously, <strong>Sheet Wins</strong> for that cell and a toast offers <strong>Restore local</strong>.</span></li>
+        <li><span class="tool-kbd">Done ✓</span><span><strong>Live HUD Feedback</strong> — When a developer marks a row <code>resolved</code> / <code>Done</code> in Google Sheets, its on-page HUD badge turns subtle green with a <code>✓</code> checkmark, and you can toggle <strong>Hide Done</strong> in the Side Panel.</span></li>
+      </ul>
+
+      <h2 class="docs-rule-h2">Adaptive Smart Polling &amp; Offline Queue</h2>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">4s</span><span><strong>Foreground Active</strong> — While the Side Panel or HUD is open, ZSpect performs a lightweight Google Drive <code>version</code> / <code>modifiedTime</code> check every 4 seconds and only reads Sheet rows when something actually changed.</span></li>
+        <li><span class="tool-kbd">15–30s</span><span><strong>Background Backoff</strong> — Automatically backs off to 15–30 seconds when in the background, and pauses completely (0 requests) when both HUD and Side Panel are closed.</span></li>
+        <li><span class="tool-kbd">Queue</span><span><strong>Offline Resilience</strong> — Edits made while offline are persisted in local <code>IndexedDB</code> and flushed automatically when connectivity returns.</span></li>
+      </ul>
+
+      <h2 class="docs-rule-h2">Screenshot Privacy Controls</h2>
+      <p>Annotated PNG screenshots are uploaded to a dedicated Google Drive folder under <code>drive.file</code> scope:</p>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">Private</span><span><strong>Default (<code>=HYPERLINK</code>)</strong> — Uploaded PNGs stay private to your Google Drive; Google Sheets displays a clean clickable link.</span></li>
+        <li><span class="tool-kbd">=IMAGE</span><span><strong>Opt-In Inline Thumbnails</strong> — Enable <em>Show inline thumbnails (=IMAGE)</em> per session to grant anyone-with-link viewer access to uploaded PNGs so Google Sheets renders live thumbnails in each row. Toggling it back off revokes link-sharing automatically.</span></li>
+      </ul>
+
+      <h2 class="docs-rule-h2">Building from Source (Developer Note)</h2>
+      <p>Official builds ship with Google OAuth pre-configured out of the box for a 1-click sign-in experience. If you are building ZSpect from source with your own Google Cloud project, copy <code>.env.example</code> to <code>.env</code> and provide <code>VITE_GOOGLE_CLIENT_ID</code>, <code>VITE_GOOGLE_API_KEY</code>, and <code>VITE_GOOGLE_APP_ID</code> before running <code>npm run build</code>.</p>
     `,
   },
   {
@@ -822,7 +870,7 @@ npm run build</code></pre>
     relRoot: '../../',
     title: 'VisBug Toolkit & Diff-to-Pin',
     subtitle: 'Measure redlines, audit WCAG contrast, and tweak layouts live without losing changes.',
-    prev: { label: 'Output', path: 'docs/output/' },
+    prev: { label: 'Google Sheets Sync', path: 'docs/google-sheets/' },
     next: { label: '@ref Vault', path: 'docs/ref-vault/' },
     bodyHtml: `
       <p>Inspired by Google Chrome Labs' ProjectVisBug, ZSpect brings visual design tools directly onto any live webpage—and solves VisBug's biggest limitation by recording every tweak into an undoable <strong><code>Before → After</code> Diff</strong> attached to your Pin.</p>
@@ -880,7 +928,7 @@ npm run build</code></pre>
       <p>Dropdown menus, hover tooltips, and autocomplete popovers normally vanish the moment you move your cursor to inspect them. Press <code>Alt + Shift + F</code> while hovering any ephemeral element:</p>
       <ul class="tool-list">
         <li><span class="tool-kbd">DOM</span><span><strong>Dismiss-Event Shield</strong> — Intercepts <code>mouseleave</code>, <code>mouseout</code>, <code>pointerleave</code>, <code>blur</code>, and <code>focusout</code> in capture phase so JS-driven popovers stay mounted.</span></li>
-        <li><span class="tool-kbd">CDP</span><span><strong>Native Pseudo-Class Lock</strong> — Opt-in Chrome DevTools Protocol toggle forces browser-level <code>:hover</code>, <code>:focus</code>, and <code>:active</code> CSS states.</span></li>
+        <li><span class="tool-kbd">CSS</span><span><strong>Zero-Permission Pseudo-Class Lock</strong> — Forces <code>:hover</code>, <code>:focus</code>, and <code>:active</code> styles cleanly via DOM/CSS stylesheet rule cloning with zero debugger permission warnings.</span></li>
         <li><span class="tool-kbd">0–100%</span><span><strong>Motion Scrubber</strong> — Pauses active Web Animations and CSS keyframes so you can scrub mid-transition states.</span></li>
       </ul>
 
@@ -953,7 +1001,7 @@ npm run build</code></pre>
           ⇅ chrome.runtime Messaging
 [Extension Service Worker]        background.ts + offscreen/main.ts
   ├── Throttled captureVisibleTab + OffscreenCanvas Retina Cropper
-  └── Optional chrome.debugger CDP :hover/:focus/:active Lock
+  └── Google Sheets 2-Way Sync Engine (drive.file OAuth + Smart Polling)
           ⇅ IndexedDB (ZSpectDB)
 [Native Side Panel]               SidePanelApp.tsx
   └── Multi-Page Sessions, @ref Vault, AI Compiler &amp; .xlsx/.zip/.md Exporters</code></pre>
@@ -977,6 +1025,15 @@ npm run build</code></pre>
     prev: { label: 'Architecture', path: 'docs/architecture/' },
     next: { label: 'FAQ', path: 'docs/faq/' },
     bodyHtml: `
+      <h2 class="docs-rule-h2">v1.1.0 — December 2026</h2>
+      <p>2-way realtime Google Sheets sync and Live Text Edit typography inspection.</p>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">New</span><span><strong>2-Way Realtime Google Sheets Sync</strong> — Pure-extension OAuth (<code>drive.file</code> only, no backend server) with 1-click 2-tab Spreadsheet creation, MV3 Google Picker for existing Sheets, hidden <code>_pin_id</code>/<code>_updated_at</code> metadata, adaptive smart polling, 3-way merge with conflict restore, remote-delete Undo, and Drive screenshot uploads (Private <code>=HYPERLINK</code> default + opt-in <code>=IMAGE</code>).</span></li>
+        <li><span class="tool-kbd">New</span><span><strong>Resolved HUD Pin Badges &amp; Hide Done Filter</strong> — Pins marked <code>resolved</code> / Done turn subtle green with a <code>✓</code> checkmark on the page and can be filtered out in 1 click inside the Side Panel.</span></li>
+        <li><span class="tool-kbd">New</span><span><strong>Live Text Edit Typography Hover Card</strong> — Hovering elements in Text Edit mode (<code>T</code>) displays live font family, size/line-height, weight, letter-spacing, color swatch + hex, alignment/transform, and char/word counts.</span></li>
+        <li><span class="tool-kbd">New</span><span><strong>Styled Session Modals &amp; Hover-to-Hide FAB</strong> — Replaced native browser prompts/confirms with themed Light/Dark ZSpect dialogs (including Quick Presets) and added a hover-to-hide <code>×</code> button on the minimized circular launcher.</span></li>
+      </ul>
+
       <h2 class="docs-rule-h2">v1.0.0 — November 2026</h2>
       <p>Initial public release of ZSpect for Chrome, Arc, Brave, and Microsoft Edge.</p>
       <ul class="tool-list">
@@ -994,7 +1051,7 @@ npm run build</code></pre>
     slug: 'faq',
     relRoot: '../../',
     title: 'Frequently Asked Questions',
-    subtitle: 'Common questions about ZSpect permissions, frameworks, and privacy.',
+    subtitle: 'Common questions about ZSpect permissions, frameworks, Google Sheets sync, and privacy.',
     prev: { label: 'Changelog', path: 'docs/changelog/' },
     next: { label: 'Privacy', path: 'privacy/' },
     bodyHtml: `
@@ -1005,9 +1062,12 @@ npm run build</code></pre>
       <p>Because ZSpect runs as a browser extension with a <code>MAIN</code> world probe and <code>OffscreenCanvas</code> screenshot pipeline, it inspects live DOM/Fiber trees directly in the browser—even on production builds or external reference websites.</p>
 
       <h2 class="docs-rule-h2">Does ZSpect send screenshots or code to any external server?</h2>
-      <p><strong>Never.</strong> ZSpect has no backend server, no cloud database, and zero analytics. Every pin, screenshot blob, and <code>@ref</code> item stays inside your local browser's <code>IndexedDB</code> until you copy or download a file yourself.</p>
+      <p><strong>Never to any developer server.</strong> ZSpect has no backend server, no cloud database, and zero analytics. By default every pin, screenshot blob, and <code>@ref</code> item stays inside your local browser's <code>IndexedDB</code>. If you optionally sign in to Google Sheets Sync, your browser talks directly to Google's official Drive &amp; Sheets APIs under the narrow <code>drive.file</code> scope.</p>
 
-      <h2 class="docs-rule-h2">Why does ZSpect cannot open on chrome://extensions or the Chrome Web Store?</h2>
+      <h2 class="docs-rule-h2">Can sorting or filtering rows in Google Sheets break ZSpect sync?</h2>
+      <p><strong>No.</strong> ZSpect stores a stable UUID in a hidden <code>_pin_id</code> column so sorting, filtering, or rearranging rows in Google Sheets never loses row identity.</p>
+
+      <h2 class="docs-rule-h2">Why can't ZSpect open on chrome://extensions or the Chrome Web Store?</h2>
       <p>All Chromium browsers restrict extensions from injecting scripts into internal <code>chrome://</code>, <code>edge://</code>, and Chrome Web Store pages for browser security. Switch to any <code>http://</code> or <code>https://</code> tab to use the HUD.</p>
     `,
   },
@@ -1016,24 +1076,34 @@ npm run build</code></pre>
     slug: 'privacy',
     relRoot: '../',
     title: 'Privacy Policy',
-    subtitle: 'Effective Date: November 26, 2026 · 100% Local-First & Zero Telemetry.',
+    subtitle: 'Effective Date: December 2, 2026 · 100% Local-First by Default & Optional Opt-In Google Sheets Sync.',
     prev: { label: 'FAQ', path: 'docs/faq/' },
     next: { label: 'Terms', path: 'terms/' },
     bodyHtml: `
-      <p><strong>ZSpect</strong> ("the Extension"), developed by <strong>Zane</strong> (<a href="https://github.com/zane-tv">@zane-tv</a>), operates exclusively inside your local browser. We do <strong>not</strong> collect, transmit, store on external servers, sell, or share any personal data, browsing history, or website content.</p>
+      <p><strong>ZSpect</strong> ("the Extension"), developed by <strong>Zane</strong> (<a href="https://github.com/zane-tv">@zane-tv</a>), operates locally inside your browser by default. We run <strong>no backend server</strong> and do <strong>not</strong> collect, transmit to developer-controlled servers, sell, or share any personal data, browsing history, or website content.</p>
 
       <h2 class="docs-rule-h2">Data Collection &amp; Local Storage</h2>
       <ul class="tool-list">
-        <li><span class="tool-kbd">Zero</span><span><strong>No External Transmission:</strong> ZSpect makes zero network requests to any developer-owned, analytics, advertising, or third-party server.</span></li>
-        <li><span class="tool-kbd">Prefs</span><span><strong>Local Preferences (<code>chrome.storage.local</code>):</strong> Stores only your theme (<code>light</code>/<code>dark</code>), UI language (<code>en</code>/<code>vi</code>), and active session ID locally.</span></li>
-        <li><span class="tool-kbd">DB</span><span><strong>Local Workspace (<code>IndexedDB</code>):</strong> All captured pins, cropped screenshots, DOM/CSS snippets, and <code>@ref</code> blueprints stay inside your browser's local <code>ZSpectDB</code> database.</span></li>
+        <li><span class="tool-kbd">Zero</span><span><strong>No Developer Backend or Telemetry:</strong> ZSpect makes zero network requests to any developer-owned, analytics, advertising, or tracking server.</span></li>
+        <li><span class="tool-kbd">Prefs</span><span><strong>Local Preferences (<code>chrome.storage.local</code>):</strong> Stores your theme (<code>light</code>/<code>dark</code>), UI language (<code>en</code>/<code>vi</code>), active session ID, and optional local Google OAuth access token.</span></li>
+        <li><span class="tool-kbd">DB</span><span><strong>Local Workspace (<code>IndexedDB</code>):</strong> All captured pins, cropped screenshots, DOM/CSS snippets, sync snapshots, offline queue items, and <code>@ref</code> blueprints stay inside your browser's local <code>ZSpectDB</code> database.</span></li>
       </ul>
 
+      <h2 class="docs-rule-h2">Optional Opt-In Google Sheets &amp; Google Drive Sync</h2>
+      <p>Google Sheets 2-way sync is strictly <strong>opt-in</strong>. If you do not sign in with Google in the Side Panel, ZSpect makes zero Google API calls. When enabled:</p>
+      <ul class="tool-list">
+        <li><span class="tool-kbd">Direct</span><span><strong>Direct Browser-to-Google APIs:</strong> All requests go directly from your browser to Google (<code>accounts.google.com</code>, <code>oauth2.googleapis.com</code>, <code>www.googleapis.com/drive/v3</code>, <code>sheets.googleapis.com/v4</code>) with no intermediary developer server.</span></li>
+        <li><span class="tool-kbd">drive.file</span><span><strong>Least-Privilege Scope:</strong> ZSpect requests only <code>https://www.googleapis.com/auth/drive.file</code>, restricting access exclusively to spreadsheets and screenshot folders created by ZSpect or explicitly chosen by you via Google Picker.</span></li>
+        <li><span class="tool-kbd">Private</span><span><strong>Screenshot Privacy Control:</strong> Uploaded PNG screenshots stay <strong>Private</strong> in your Drive by default (<code>=HYPERLINK</code>). Anyone-with-link read access is granted only if you explicitly enable <em>Show inline thumbnails (=IMAGE)</em> per session, and is revoked when turned off.</span></li>
+        <li><span class="tool-kbd">Picker</span><span><strong>MV3 Static Picker Bridge:</strong> Opening Google Picker uses a static client-side page at <code>/zspect/picker/</code>; parameters are passed strictly in the client-only URL fragment (<code>#</code>), never sent to GitHub Pages servers, and immediately scrubbed via <code>history.replaceState</code>.</span></li>
+      </ul>
+      <p>ZSpect's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
       <h2 class="docs-rule-h2">Automatic Secret Redaction</h2>
-      <p>When recording 30-second diagnostic capsules during an active inspection session, ZSpect automatically masks <code>Authorization</code> headers, <code>Bearer</code> tokens, JWTs, API keys, cookies, sensitive URL query parameters, and <code>input[type="password"]</code> fields with <code>[REDACTED]</code> before local storage and export.</p>
+      <p>When recording 30-second diagnostic capsules during an active inspection session, ZSpect automatically masks <code>Authorization</code> headers, <code>Bearer</code> tokens, JWTs, API keys, cookies, sensitive URL query parameters, and <code>input[type="password"]</code> fields with <code>[REDACTED]</code> before local storage, export, or optional Google Sheets sync.</p>
 
       <h2 class="docs-rule-h2">Permissions Explained</h2>
-      <p><code>activeTab</code> and <code>scripting</code> mount the inspector HUD only when you activate ZSpect; <code>&lt;all_urls&gt;</code> allows capturing annotated element screenshots across localhost, staging, production, and reference domains; <code>sidePanel</code> renders the docked workspace; <code>offscreen</code> crops high-DPI PNGs in memory; <code>clipboardWrite</code> copies prompts/images on click; and optional <code>debugger</code> is requested only if you toggle native <code>:hover</code>/<code>:focus</code> locking.</p>
+      <p><code>activeTab</code> and <code>scripting</code> mount the inspector HUD only when you activate ZSpect; <code>&lt;all_urls&gt;</code> allows capturing annotated element screenshots across localhost, staging, production, and reference domains; <code>sidePanel</code> renders the docked workspace; <code>offscreen</code> crops high-DPI PNGs in memory; <code>clipboardWrite</code> copies prompts and images on click; <code>storage</code> saves preferences and optional local OAuth tokens; and <code>identity</code> powers optional opt-in Google OAuth via <code>launchWebAuthFlow</code>.</p>
 
       <h2 class="docs-rule-h2">Contact</h2>
       <p>Questions about privacy may be filed at <a href="${REPO_URL}/issues">github.com/zane-tv/zspect/issues</a> or emailed to <a href="mailto:tientv.63.work@gmail.com">tientv.63.work@gmail.com</a>.</p>
@@ -1051,7 +1121,7 @@ npm run build</code></pre>
       <p>By installing or using <strong>ZSpect</strong>, developed by <strong>Zane</strong> (<a href="https://github.com/zane-tv">@zane-tv</a>), you agree to these Terms. ZSpect is free and open-source software released under the <strong>MIT License</strong> in the <a href="${REPO_URL}">official GitHub repository</a>.</p>
 
       <h2 class="docs-rule-h2">2. Permitted Use &amp; User Responsibility</h2>
-      <p>ZSpect provides local client-side inspection, layout measurement, accessibility contrast auditing, UI token extraction, and QA report generation. You are responsible for ensuring that your inspection of websites and sharing of exported files (<code>.xlsx</code>, <code>.zip</code>, <code>.md</code>, or AI prompts) comply with applicable intellectual-property, confidentiality, and data-protection rules, and for reviewing exported prompts before sharing them externally.</p>
+      <p>ZSpect provides local client-side inspection, layout measurement, accessibility contrast auditing, UI token extraction, QA report generation, and optional Google Sheets synchronization. You are responsible for ensuring that your inspection of websites and sharing of exported files (<code>.xlsx</code>, <code>.zip</code>, <code>.md</code>, Google Sheets, or AI prompts) comply with applicable intellectual-property, confidentiality, and data-protection rules, and for reviewing exported prompts before sharing them externally.</p>
 
       <h2 class="docs-rule-h2">3. Local Storage &amp; Disclaimer</h2>
       <p>All session data is stored locally in your browser's <code>IndexedDB</code>; uninstalling the Extension or clearing browser storage removes unexported sessions. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY CLAIM OR DAMAGES ARISING FROM USE OF THE SOFTWARE.</p>
@@ -1061,6 +1131,253 @@ npm run build</code></pre>
     `,
   },
 ];
+
+// ==========================================================================
+// 3. MV3-Safe Static Google Picker Bridge (site/picker/index.html)
+// ==========================================================================
+const pickerBridgeHtml = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>ZSpect — Google Sheets Picker Bridge</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/zspect-logo.svg" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --border: #e6e6e8;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --accent: #0071e3;
+      --danger: #b64400;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f0f11;
+        --card: #1c1c1f;
+        --border: #2c2c30;
+        --text: #f5f5f7;
+        --muted: #98989f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      margin: 0 auto 12px;
+      display: block;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .status-err {
+      color: var(--danger);
+      font-weight: 500;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 34px;
+      padding: 0 16px;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      margin-left: 8px;
+    }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      margin: 8px auto 12px;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="logo">${LOGO_SVG}</span>
+    <h1 id="title">ZSpect Google Sheets Picker</h1>
+    <div id="spinner" class="spinner hidden"></div>
+    <p id="message">This static client-side bridge lets the ZSpect Manifest V3 extension open Google Picker securely without sending OAuth tokens to any server.</p>
+    <div id="actions">
+      <a class="btn" href="../docs/google-sheets/">Read Sync Docs</a>
+      <a class="btn btn-ghost" href="../">ZSpect Home</a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var titleEl = document.getElementById('title');
+      var msgEl = document.getElementById('message');
+      var spinnerEl = document.getElementById('spinner');
+      var actionsEl = document.getElementById('actions');
+
+      var rawHash = window.location.hash ? window.location.hash.slice(1) : '';
+      var params = new URLSearchParams(rawHash);
+      var token = params.get('token') || '';
+      var apiKey = params.get('apiKey') || '';
+      var appId = params.get('appId') || '';
+      var state = params.get('state') || '';
+      var locale = params.get('locale') === 'vi' ? 'vi' : 'en';
+
+      // Immediately clear the hash so OAuth token never stays in address bar or history
+      if (rawHash && !params.has('zspect_result')) {
+        try {
+          window.history.replaceState(null, '', window.location.pathname);
+        } catch (_) {}
+      }
+
+      if (!token || !state) {
+        return;
+      }
+
+      actionsEl.classList.add('hidden');
+      spinnerEl.classList.remove('hidden');
+      titleEl.textContent = locale === 'vi' ? 'Đang mở Google Picker...' : 'Opening Google Picker...';
+      msgEl.textContent = locale === 'vi'
+        ? 'Chọn Google Sheet bạn muốn đồng bộ 2 chiều với ZSpect.'
+        : 'Select the Google Spreadsheet you want to sync 2-way with ZSpect.';
+
+      function emitResult(payload) {
+        spinnerEl.classList.add('hidden');
+        try {
+          window.location.hash = 'zspect_result=' + encodeURIComponent(JSON.stringify(payload));
+        } catch (_) {}
+      }
+
+      function showError(errMessage) {
+        titleEl.textContent = locale === 'vi' ? 'Không thể mở Google Picker' : 'Could not open Google Picker';
+        msgEl.className = 'status-err';
+        msgEl.textContent = errMessage;
+        emitResult({ state: state, status: 'error', message: errMessage });
+      }
+
+      function openPicker() {
+        try {
+          var view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS)
+            .setMimeTypes('application/vnd.google-apps.spreadsheet')
+            .setMode(google.picker.DocsViewMode.LIST);
+
+          var builder = new google.picker.PickerBuilder()
+            .addView(view)
+            .setOAuthToken(token)
+            .setOrigin(window.location.origin)
+            .setLocale(locale)
+            .setTitle(
+              locale === 'vi'
+                ? 'Chọn Google Sheet để liên kết với ZSpect'
+                : 'Select a Google Sheet to link with ZSpect'
+            )
+            .setCallback(function (data) {
+              if (!data || !data.action) return;
+              if (data.action === google.picker.Action.PICKED) {
+                var doc = data.docs && data.docs[0];
+                if (!doc || !doc.id) {
+                  showError('No spreadsheet selected.');
+                  return;
+                }
+                titleEl.textContent = locale === 'vi' ? 'Đã chọn bảng tính!' : 'Spreadsheet selected!';
+                msgEl.textContent = (doc.name || doc.id) + (locale === 'vi'
+                  ? ' — Đang quay lại ZSpect...'
+                  : ' — Returning to ZSpect...');
+                emitResult({
+                  state: state,
+                  status: 'picked',
+                  fileId: doc.id,
+                  fileName: doc.name || 'Untitled Spreadsheet',
+                  url: doc.url || ''
+                });
+              } else if (data.action === google.picker.Action.CANCEL) {
+                titleEl.textContent = locale === 'vi' ? 'Đã hủy chọn' : 'Selection cancelled';
+                msgEl.textContent = locale === 'vi'
+                  ? 'Bạn có thể đóng cửa sổ này.'
+                  : 'You can close this window.';
+                emitResult({ state: state, status: 'cancelled' });
+              }
+            });
+
+          if (apiKey) builder.setDeveloperKey(apiKey);
+          if (appId) builder.setAppId(appId);
+
+          var picker = builder.build();
+          picker.setVisible(true);
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        }
+      }
+
+      var script = document.createElement('script');
+      script.src = 'https://apis.google.com/js/api.js';
+      script.async = true;
+      script.onload = function () {
+        if (!window.gapi || !window.gapi.load) {
+          showError('Google API loader unavailable.');
+          return;
+        }
+        window.gapi.load('picker', {
+          callback: openPicker,
+          onerror: function () {
+            showError('Failed to load Google Picker library.');
+          }
+        });
+      };
+      script.onerror = function () {
+        showError('Failed to load https://apis.google.com/js/api.js. Check network or content blockers.');
+      };
+      document.head.appendChild(script);
+    })();
+  </script>
+</body>
+</html>`;
 
 // Write Landing Page
 fs.writeFileSync(path.join(siteDir, 'index.html'), landingHtml);
@@ -1072,4 +1389,9 @@ for (const page of docsPages) {
   fs.writeFileSync(fullOut, renderDocsPage(page));
 }
 
-console.log(`Generated ${docsPages.length + 1} static pages into ${siteDir}`);
+// Write MV3 Static Google Picker Bridge Page (site/picker/index.html)
+const pickerOut = path.join(siteDir, 'picker/index.html');
+fs.mkdirSync(path.dirname(pickerOut), { recursive: true });
+fs.writeFileSync(pickerOut, pickerBridgeHtml);
+
+console.log(`Generated ${docsPages.length + 2} static pages into ${siteDir}`);

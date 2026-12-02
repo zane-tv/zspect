@@ -20,9 +20,9 @@ export default defineConfig({
       'sidePanel',
       'offscreen',
       'clipboardWrite',
+      'identity',
     ],
     host_permissions: ['<all_urls>'],
-    optional_permissions: ['debugger'],
     action: {
       default_title: 'Toggle ZSpect Inspector (Alt+Z)',
       default_icon: {

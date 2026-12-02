@@ -1,4 +1,5 @@
 import { defineBackground } from 'wxt/sandbox';
+import { sheetsSyncManager } from '@/core/google-sheets/sync-manager';
 import {
   addPin,
   clearPinsBySession,
@@ -16,6 +17,7 @@ async function dataUrlToBlob(dataUrl: string): Promise<Blob> {
 }
 
 export default defineBackground(() => {
+  sheetsSyncManager.init();
   let lastCaptureTs = 0;
   let lastCachedScreenshot: { tabId: number; dataUrl: string; ts: number } | null = null;
   const attachedDebuggerTabs = new Set<number>();
@@ -138,6 +140,7 @@ export default defineBackground(() => {
   async function detachDebuggerSafe(tabId: number): Promise<void> {
     if (!attachedDebuggerTabs.has(tabId)) return;
     attachedDebuggerTabs.delete(tabId);
+    if (typeof chrome === 'undefined' || !chrome.debugger?.detach) return;
     try {
       await chrome.debugger.detach({ tabId });
     } catch {
@@ -150,18 +153,15 @@ export default defineBackground(() => {
     selector: string,
     states: CdpPseudoState[],
     enable: boolean,
-  ): Promise<{ ok: boolean; error?: string }> {
+  ): Promise<{ ok: boolean; fallback?: boolean; error?: string }> {
     if (!enable || states.length === 0) {
       await detachDebuggerSafe(tabId);
       return { ok: true };
     }
 
-    const hasPerm = await chrome.permissions.contains({ permissions: ['debugger'] });
-    if (!hasPerm) {
-      const granted = await chrome.permissions.request({ permissions: ['debugger'] });
-      if (!granted) {
-        return { ok: false, error: 'Chưa cấp quyền tùy chọn debugger' };
-      }
+    // MV3 does not permit listing "debugger" in optional_permissions; fall back cleanly to DOM/CSS rule cloning
+    if (typeof chrome === 'undefined' || !chrome.debugger?.attach || !chrome.debugger?.sendCommand) {
+      return { ok: false, fallback: true };
     }
 
     try {
@@ -181,7 +181,7 @@ export default defineBackground(() => {
       })) as { nodeId?: number };
 
       if (!found?.nodeId) {
-        return { ok: false, error: 'Không tìm thấy DOM node qua CDP selector' };
+        return { ok: false, fallback: true };
       }
 
       await chrome.debugger.sendCommand({ tabId }, 'CSS.forcePseudoState', {
@@ -190,9 +190,9 @@ export default defineBackground(() => {
       });
 
       return { ok: true };
-    } catch (err) {
+    } catch {
       await detachDebuggerSafe(tabId);
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, fallback: true };
     }
   }
 
@@ -234,12 +234,19 @@ export default defineBackground(() => {
       return false;
     }
 
+    if (message.type === 'ZSPECT_DB_UPDATED') {
+      if (!message.fromSync && message.entity === 'pins' && message.sessionId) {
+        sheetsSyncManager.scheduleDebouncedPush(message.sessionId);
+      }
+      return false;
+    }
+
     if (message.type === 'ZSPECT_GET_HUD_STATE') {
       (async () => {
         const session = await ensureActiveSession();
         const allPins = await listPinsBySession(session.id);
         const pagePins = allPins
-          .filter((p) => p.pageUrl === message.pageUrl)
+          .filter((p) => !p.isUnpinned && p.pageUrl === message.pageUrl)
           .map((p) => ({
             id: p.id,
             orderIndex: p.orderIndex,
@@ -247,6 +254,7 @@ export default defineBackground(() => {
             note: p.note,
             type: p.type,
             severity: p.severity,
+            status: p.status,
             boundingBox: p.boundingBox,
           }));
         const refs = (await listReferences()).map((r) => ({
@@ -303,6 +311,7 @@ export default defineBackground(() => {
             note: saved.note,
             type: saved.type,
             severity: saved.severity,
+            status: saved.status,
             boundingBox: saved.boundingBox,
           },
           croppedDataUrl,
@@ -357,7 +366,7 @@ export default defineBackground(() => {
         const session = await ensureActiveSession();
         const allPins = await listPinsBySession(session.id);
         const pagePins = allPins
-          .filter((p) => p.pageUrl === message.pageUrl)
+          .filter((p) => !p.isUnpinned && p.pageUrl === message.pageUrl)
           .map((p) => ({
             id: p.id,
             orderIndex: p.orderIndex,
@@ -365,6 +374,7 @@ export default defineBackground(() => {
             note: p.note,
             type: p.type,
             severity: p.severity,
+            status: p.status,
             boundingBox: p.boundingBox,
           }));
         sendResponse({
@@ -386,6 +396,145 @@ export default defineBackground(() => {
           pagePins: [],
         });
       })().catch((err) => sendResponse({ ok: false, error: String(err) }));
+      return true;
+    }
+
+    // =========================================================================
+    // Google Sheets 2-Way Realtime Sync Commands
+    // =========================================================================
+
+    if (message.type === 'ZSPECT_SHEETS_GET_STATUS') {
+      sheetsSyncManager
+        .getStatus(message.sessionId)
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_SIGN_IN') {
+      sheetsSyncManager
+        .signIn()
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_SIGN_OUT') {
+      sheetsSyncManager
+        .signOut()
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_CREATE_AND_LINK') {
+      sheetsSyncManager
+        .createAndLinkSpreadsheet(message.sessionId, message.locale ?? 'en')
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_OPEN_PICKER') {
+      sheetsSyncManager
+        .openPicker(message.locale ?? 'en')
+        .then((result) => sendResponse({ ok: true, ...result }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_INSPECT_SPREADSHEET') {
+      sheetsSyncManager
+        .inspectSpreadsheet(message.spreadsheetId)
+        .then((spreadsheetInfo) => sendResponse({ ok: true, spreadsheetInfo }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_LINK_EXISTING') {
+      sheetsSyncManager
+        .linkExistingSpreadsheet({
+          sessionId: message.sessionId,
+          spreadsheetId: message.spreadsheetId,
+          sheetName: message.sheetName,
+          createNewTab: message.createNewTab,
+          locale: message.locale ?? 'en',
+        })
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_UNLINK') {
+      sheetsSyncManager
+        .unlinkSession(message.sessionId)
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_UPDATE_OPTIONS') {
+      sheetsSyncManager
+        .updateOptions({
+          sessionId: message.sessionId,
+          autoSync: message.autoSync,
+          inlineThumbnails: message.inlineThumbnails,
+        })
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_SYNC_NOW') {
+      sheetsSyncManager
+        .syncSession(message.sessionId, { forceFullRead: true })
+        .then(() => sheetsSyncManager.getStatus(message.sessionId))
+        .then((status) => sendResponse({ ok: true, status }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_RESTORE_CONFLICT') {
+      sheetsSyncManager
+        .restoreConflict({
+          sessionId: message.sessionId,
+          pinId: message.pinId,
+          fields: message.fields,
+        })
+        .then(() => sendResponse({ ok: true }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
+      return true;
+    }
+
+    if (message.type === 'ZSPECT_SHEETS_UNDO_DELETE') {
+      sheetsSyncManager
+        .undoRemoteDelete(message.undoToken)
+        .then((res) => sendResponse({ ok: true, ...res }))
+        .catch((err) =>
+          sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) }),
+        );
       return true;
     }
 

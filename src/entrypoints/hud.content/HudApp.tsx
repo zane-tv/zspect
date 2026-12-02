@@ -43,7 +43,12 @@ import {
 import { useZSpectTheme } from '@/core/theme/useTheme';
 import { auditElementAccessibility } from '@/core/visbug-tools/a11y-inspector';
 import { computeRedlineGuides, type RedlineMeasurement } from '@/core/visbug-tools/guides';
+import { PseudoStateLocker } from '@/core/visbug-tools/pseudo-state-lock';
 import { VisBugTweakEngine } from '@/core/visbug-tools/tweak-engine';
+import {
+  inspectElementTypography,
+  type TypographySnapshot,
+} from '@/core/visbug-tools/typography-inspector';
 import { copyImageAndOrTextToClipboard } from '@/exporters/image-sheet';
 import type {
   A11yAuditSnapshot,
@@ -55,6 +60,7 @@ import type {
   InspectorToolMode,
   PinRecord,
   PinSeverity,
+  PinStatus,
   PinType,
   ZSpectRuntimeMessage,
 } from '@/types/zspect';
@@ -67,6 +73,7 @@ interface HudPinMarker {
   note: string;
   type: PinType;
   severity: PinSeverity;
+  status?: PinStatus;
   boundingBox: BoundingBox;
 }
 
@@ -87,6 +94,7 @@ interface TooltipState {
 
 const hudVisible = signal(true);
 const hudMinimized = signal(false);
+let externalEventSeq = 0;
 const externalEventTick = signal<{
   kind: 'none' | 'freeze' | 'refresh-db' | 'scroll-to';
   payload?: Extract<ZSpectRuntimeMessage, { type: 'ZSPECT_SCROLL_TO_PIN' }>;
@@ -109,17 +117,17 @@ export function triggerExternalHudAction(
   if (action === 'freeze') {
     hudVisible.value = true;
     hudMinimized.value = false;
-    externalEventTick.value = { kind: 'freeze', ts: Date.now() };
+    externalEventTick.value = { kind: 'freeze', ts: ++externalEventSeq };
     return;
   }
   if (action === 'refresh-db') {
-    externalEventTick.value = { kind: 'refresh-db', ts: Date.now() };
+    externalEventTick.value = { kind: 'refresh-db', ts: ++externalEventSeq };
     return;
   }
   if (action === 'scroll-to') {
     hudVisible.value = true;
     hudMinimized.value = false;
-    externalEventTick.value = { kind: 'scroll-to', payload, ts: Date.now() };
+    externalEventTick.value = { kind: 'scroll-to', payload, ts: ++externalEventSeq };
   }
 }
 
@@ -145,6 +153,7 @@ export function HudApp() {
   const { t } = useZSpectI18n();
   const probe = useMemo(() => new MainWorldProbeClient(), []);
   const tweakEngine = useMemo(() => new VisBugTweakEngine(), []);
+  const pseudoLocker = useMemo(() => new PseudoStateLocker(), []);
 
   const [mode, setMode] = useState<InspectorToolMode>('inspect');
   const [totalPinsCount, setTotalPinsCount] = useState(0);
@@ -157,6 +166,8 @@ export function HudApp() {
   const [dockPos, setDockPos] = useState<{ x: number; y: number } | null>(null);
   const [fabPos, setFabPos] = useState<{ x: number; y: number } | null>(null);
   const [isDraggingDock, setIsDraggingDock] = useState(false);
+  const [fabHovered, setFabHovered] = useState(false);
+  const [isDraggingFab, setIsDraggingFab] = useState(false);
 
   // Draggable Popover Position override
   const [popoverCustomPos, setPopoverCustomPos] = useState<{ x: number; y: number } | null>(null);
@@ -179,7 +190,11 @@ export function HudApp() {
   const [spacingTarget, setSpacingTarget] = useState<'padding' | 'margin'>('padding');
   const [redlineData, setRedlineData] = useState<RedlineMeasurement | null>(null);
   const [liveA11y, setLiveA11y] = useState<A11yAuditSnapshot | null>(null);
+  const [liveTypography, setLiveTypography] = useState<TypographySnapshot | null>(null);
+  const [isEditingLiveText, setIsEditingLiveText] = useState(false);
   const [tweakVersion, setTweakVersion] = useState(0);
+  const hudPortRef = useRef<chrome.runtime.Port | null>(null);
+  const presenceFlagsRef = useRef({ isVisible: true, isMinimized: false });
 
   // Freeze & Motion Scrubber States
   const [domFrozen, setDomFrozen] = useState(false);
@@ -224,7 +239,7 @@ export function HudApp() {
   };
 
   const showHoverTooltip = (e: MouseEvent, label: string, shortcut?: string) => {
-    if (isDraggingDock) return;
+    if (isDraggingDock || isDraggingFab) return;
     const btnRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const placeBelow = btnRect.top < 72;
     const halfEstWidth = Math.min(
@@ -333,13 +348,20 @@ export function HudApp() {
 
     const onScrollOrResize = () => {
       setScrollTick((n) => n + 1);
-      // Keep custom-dragged dock inside viewport on resize
+      // Keep custom-dragged dock & minimized FAB inside viewport on resize
       setDockPos((prev) => {
         if (!prev || !dockRef.current) return prev;
         const r = dockRef.current.getBoundingClientRect();
         return {
           x: Math.max(12, Math.min(window.innerWidth - r.width - 12, prev.x)),
           y: Math.max(12, Math.min(window.innerHeight - r.height - 12, prev.y)),
+        };
+      });
+      setFabPos((prev) => {
+        if (!prev) return prev;
+        return {
+          x: Math.max(12, Math.min(window.innerWidth - 54, prev.x)),
+          y: Math.max(12, Math.min(window.innerHeight - 54, prev.y)),
         };
       });
     };
@@ -429,6 +451,7 @@ export function HudApp() {
     const onMove = (ev: MouseEvent) => {
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 5) {
         moved = true;
+        setIsDraggingFab(true);
       }
       if (moved) {
         const nextX = Math.max(12, Math.min(window.innerWidth - 54, ev.clientX - offsetX));
@@ -438,9 +461,11 @@ export function HudApp() {
     };
 
     const onUp = () => {
+      setIsDraggingFab(false);
       window.removeEventListener('mousemove', onMove, true);
       window.removeEventListener('mouseup', onUp, true);
       if (!moved) {
+        setFabHovered(false);
         hudMinimized.value = false;
       }
     };
@@ -464,9 +489,80 @@ export function HudApp() {
     }
   }, [composerOpen, composerTab]);
 
+  presenceFlagsRef.current = { isVisible, isMinimized };
+
+  const postHudPresence = () => {
+    const port = hudPortRef.current;
+    if (!port) return;
+    const { isVisible: vis, isMinimized: min } = presenceFlagsRef.current;
+    try {
+      port.postMessage({
+        foreground: vis && !min && document.visibilityState === 'visible',
+      });
+    } catch {
+      // Port disconnected
+    }
+  };
+
+  // Persistent HUD presence port (reconnects automatically if MV3 service worker restarts; disconnects cleanly when hidden)
   useEffect(() => {
-    if ((!isVisible || isMinimized) && cdpStates.length > 0) {
+    if (!isVisible) return;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.connect) return;
+
+    let cancelled = false;
+    let reconnectTimer: number | null = null;
+
+    const connectPort = () => {
+      if (cancelled) return;
+      try {
+        const port = chrome.runtime.connect({ name: 'zspect-hud' });
+        hudPortRef.current = port;
+        postHudPresence();
+        port.onDisconnect.addListener(() => {
+          if (hudPortRef.current === port) {
+            hudPortRef.current = null;
+          }
+          if (!cancelled) {
+            reconnectTimer = window.setTimeout(connectPort, 1500);
+          }
+        });
+      } catch {
+        // Extension context invalidated
+      }
+    };
+
+    connectPort();
+    document.addEventListener('visibilitychange', postHudPresence);
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      document.removeEventListener('visibilitychange', postHudPresence);
+      const port = hudPortRef.current;
+      hudPortRef.current = null;
+      try {
+        port?.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+  }, [isVisible]);
+
+  // Update foreground/background polling signal smoothly when minimizing/expanding without reconnecting port
+  useEffect(() => {
+    postHudPresence();
+  }, [isVisible, isMinimized]);
+
+  useEffect(() => {
+    if (mode !== 'text-edit' || !isVisible || isMinimized) {
+      setLiveTypography(null);
+      setIsEditingLiveText(false);
+    }
+  }, [mode, isVisible, isMinimized]);
+
+  useEffect(() => {
+    if (cdpStates.length > 0) {
       setCdpStates([]);
+      pseudoLocker.clear();
       chrome.runtime
         .sendMessage({
           type: 'ZSPECT_CDP_FORCE_PSEUDO',
@@ -476,7 +572,11 @@ export function HudApp() {
         } satisfies ZSpectRuntimeMessage)
         .catch(() => {});
     }
-  }, [isVisible, isMinimized]);
+  }, [isVisible, isMinimized, primarySelectedEl]);
+
+  useEffect(() => {
+    return () => pseudoLocker.clear();
+  }, [pseudoLocker]);
 
   useEffect(() => {
     if (!isVisible || isMinimized) return;
@@ -501,13 +601,14 @@ export function HudApp() {
         return;
       }
 
-      if (composerOpen) return;
+      if (composerOpen || isEditingLiveText) return;
 
       const hit = deepElementFromPoint(e.clientX, e.clientY);
       if (!hit || hit === document.documentElement || hit === document.body) {
         setHoveredEl(null);
         setHoveredBox(null);
         setRedlineData(null);
+        setLiveTypography(null);
         return;
       }
 
@@ -523,6 +624,10 @@ export function HudApp() {
 
       if (mode === 'a11y') {
         setLiveA11y(auditElementAccessibility(hit));
+      }
+
+      if (mode === 'text-edit') {
+        setLiveTypography(inspectElementTypography(hit));
       }
     };
 
@@ -639,7 +744,17 @@ export function HudApp() {
       window.removeEventListener('mouseup', onMouseUp, true);
       window.removeEventListener('click', onClick, true);
     };
-  }, [isVisible, isMinimized, isDraggingDock, mode, dragStart, dragRect, composerOpen, primarySelectedEl]);
+  }, [
+    isVisible,
+    isMinimized,
+    isDraggingDock,
+    mode,
+    dragStart,
+    dragRect,
+    composerOpen,
+    isEditingLiveText,
+    primarySelectedEl,
+  ]);
 
   useEffect(() => {
     if (!isVisible || isMinimized) return;
@@ -757,12 +872,15 @@ export function HudApp() {
 
   const enableLiveTextEditing = (el: HTMLElement) => {
     const beforeText = el.innerText ?? el.textContent ?? '';
+    setIsEditingLiveText(true);
+    setLiveTypography(null);
     el.contentEditable = 'true';
     el.focus();
     showToast(t.toastEditingText);
 
     const onBlur = () => {
       el.removeAttribute('contenteditable');
+      setIsEditingLiveText(false);
       const afterText = el.innerText ?? el.textContent ?? '';
       if (beforeText !== afterText) {
         tweakEngine.recordTextEdit(el, beforeText, afterText);
@@ -977,18 +1095,40 @@ export function HudApp() {
       ? cdpStates.filter((s) => s !== pseudo)
       : [...cdpStates, pseudo];
 
-    const res = await chrome.runtime.sendMessage({
-      type: 'ZSPECT_CDP_FORCE_PSEUDO',
-      selector: buildResilientSelector(primarySelectedEl),
-      states: next,
-      enable: next.length > 0,
-    } satisfies ZSpectRuntimeMessage);
-
-    if (res?.ok) {
-      setCdpStates(next);
-    } else if (res?.error) {
-      showToast(res.error);
+    if (next.length === 0) {
+      pseudoLocker.clear();
+      setCdpStates([]);
+      chrome.runtime
+        .sendMessage({
+          type: 'ZSPECT_CDP_FORCE_PSEUDO',
+          selector: buildResilientSelector(primarySelectedEl),
+          states: [],
+          enable: false,
+        } satisfies ZSpectRuntimeMessage)
+        .catch(() => {});
+      return;
     }
+
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'ZSPECT_CDP_FORCE_PSEUDO',
+        selector: buildResilientSelector(primarySelectedEl),
+        states: next,
+        enable: true,
+      } satisfies ZSpectRuntimeMessage);
+
+      if (res?.ok) {
+        pseudoLocker.clear();
+        setCdpStates(next);
+        return;
+      }
+    } catch {
+      // Fall through to safe DOM/CSS stylesheet rule-cloning fallback
+    }
+
+    // Safe zero-permission fallback when chrome.debugger is unavailable in MV3
+    pseudoLocker.apply(primarySelectedEl, next);
+    setCdpStates(next);
   };
 
   const handleDeletePinOnScreen = async (pin: HudPinMarker) => {
@@ -1070,51 +1210,92 @@ export function HudApp() {
           </div>
         )}
 
-        <button
-          type="button"
-          aria-label={t.expandHudTooltip}
-          onMouseDown={handleFabMouseDown}
-          onMouseEnter={(e) => showHoverTooltip(e, t.expandHudTooltip, 'Alt+Z')}
-          onMouseLeave={hideHoverTooltip}
+        <div
+          onMouseEnter={() => setFabHovered(true)}
+          onMouseLeave={() => {
+            setFabHovered(false);
+            hideHoverTooltip();
+          }}
           style={
             fabPos
-              ? { position: 'fixed', left: `${fabPos.x}px`, top: `${fabPos.y}px` }
-              : { position: 'fixed', right: '20px', bottom: '20px' }
+              ? {
+                  position: 'fixed',
+                  left: `${fabPos.x - 6}px`,
+                  top: `${fabPos.y - 6}px`,
+                  padding: '6px',
+                }
+              : {
+                  position: 'fixed',
+                  right: '14px',
+                  bottom: '14px',
+                  padding: '6px',
+                }
           }
-          class="zs-fab-launcher zs-anim-pin pointer-events-auto"
+          class="pointer-events-auto"
         >
-          <svg viewBox="0 0 512 512" style={{ width: '24px', height: '24px' }} fill="none">
-            <path fill="#ffffff" d="M116 120H288V162H158V248H116V120Z" />
-            <path fill="#ffffff" d="M116 292H158V350H214V392H116V292Z" />
-            <path fill="#ffffff" d="M234 350H354V276H396V392H234V350Z" />
-            <line x1="174" y1="334" x2="318" y2="190" stroke="#ffffff" stroke-width="44" />
-            <circle cx="364" cy="152" r="38" fill="#0071e3" />
-          </svg>
+          <button
+            type="button"
+            aria-label={t.hideFabTooltip}
+            onMouseDown={(e) => e.stopPropagation()}
+            onMouseEnter={(e) => showHoverTooltip(e, t.hideFabTooltip)}
+            onMouseLeave={hideHoverTooltip}
+            onClick={(e) => {
+              e.stopPropagation();
+              hideHoverTooltip();
+              setFabHovered(false);
+              hudVisible.value = false;
+            }}
+            style={
+              fabHovered && !isDraggingFab
+                ? { opacity: 1, transform: 'scale(1)', pointerEvents: 'auto' }
+                : { opacity: 0, transform: 'scale(0.75)', pointerEvents: 'none' }
+            }
+            class="zs-fab-hide-btn"
+          >
+            <X size={10} strokeWidth={2.6} />
+          </button>
 
-          {totalPinsCount > 0 && (
-            <span
-              style={{
-                position: 'absolute',
-                top: '-4px',
-                right: '-4px',
-                minWidth: '18px',
-                height: '18px',
-                padding: '0 4px',
-                borderRadius: '9999px',
-                backgroundColor: '#0071e3',
-                color: '#ffffff',
-                fontSize: '10px',
-                fontWeight: 700,
-                border: '1.5px solid #1d1d1f',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              {totalPinsCount}
-            </span>
-          )}
-        </button>
+          <button
+            type="button"
+            aria-label={t.expandHudTooltip}
+            onMouseDown={handleFabMouseDown}
+            onMouseEnter={(e) => showHoverTooltip(e, t.expandHudTooltip, 'Alt+Z')}
+            onMouseLeave={hideHoverTooltip}
+            class="zs-fab-launcher zs-anim-pin"
+          >
+            <svg viewBox="0 0 512 512" style={{ width: '24px', height: '24px' }} fill="none">
+              <path fill="#ffffff" d="M116 120H288V162H158V248H116V120Z" />
+              <path fill="#ffffff" d="M116 292H158V350H214V392H116V292Z" />
+              <path fill="#ffffff" d="M234 350H354V276H396V392H234V350Z" />
+              <line x1="174" y1="334" x2="318" y2="190" stroke="#ffffff" stroke-width="44" />
+              <circle cx="364" cy="152" r="38" fill="#0071e3" />
+            </svg>
+
+            {totalPinsCount > 0 && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: '-4px',
+                  right: '-4px',
+                  minWidth: '18px',
+                  height: '18px',
+                  padding: '0 4px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#0071e3',
+                  color: '#ffffff',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  border: '1.5px solid #1d1d1f',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {totalPinsCount}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
     );
   }
@@ -1393,8 +1574,8 @@ export function HudApp() {
       {mode === 'a11y' && hoveredBox && liveA11y && !composerOpen && (
         <div
           style={{
-            left: `${Math.min(window.innerWidth - 284, Math.max(12, hoveredBox.x))}px`,
-            top: `${Math.min(window.innerHeight - 165, hoveredBox.y + hoveredBox.height + 10)}px`,
+            left: `${Math.max(12, Math.min(window.innerWidth - 284, hoveredBox.x))}px`,
+            top: `${Math.max(12, Math.min(window.innerHeight - 165, hoveredBox.y + hoveredBox.height + 10))}px`,
           }}
           class="fixed w-[272px] zs-popover-surface zs-anim-popover p-4 pointer-events-none text-[12px]"
         >
@@ -1428,14 +1609,106 @@ export function HudApp() {
         </div>
       )}
 
+      {/* 6b. Live Typography Floating Card (Live Text Edit hover) */}
+      {mode === 'text-edit' &&
+        hoveredEl &&
+        hoveredBox &&
+        liveTypography &&
+        !composerOpen &&
+        !isEditingLiveText && (
+        <div
+          style={{
+            left: `${Math.max(12, Math.min(window.innerWidth - 292, hoveredBox.x))}px`,
+            top: `${Math.max(
+              12,
+              hoveredBox.y + hoveredBox.height + 188 < window.innerHeight
+                ? hoveredBox.y + hoveredBox.height + 10
+                : hoveredBox.y - 182,
+            )}px`,
+            zIndex: 45,
+          }}
+          class="fixed w-[280px] zs-popover-surface zs-anim-popover p-3 pointer-events-none text-[11.5px] flex flex-col gap-1.5"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span class="font-semibold">{t.typoCardTitle}</span>
+              <span class="px-1.5 py-0.2 rounded-[4px] zs-subtle-box font-mono text-[10px] zs-muted shrink-0">
+                &lt;{liveTypography.tag}&gt;
+              </span>
+            </div>
+            <span class="font-mono text-[10.5px] zs-link font-medium truncate max-w-[125px]">
+              {liveTypography.fontFamily}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-x-2.5 gap-y-1 text-[11px] zs-subtle-box rounded-[8px] px-2.5 py-2">
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoSizeLineLabel}</span>
+              <span class="font-mono font-medium truncate">
+                {liveTypography.fontSize} / {liveTypography.lineHeight}
+              </span>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoWeightLabel}</span>
+              <span class="font-mono font-medium truncate">
+                {liveTypography.fontWeight}
+                {liveTypography.fontWeightLabel ? ` · ${liveTypography.fontWeightLabel}` : ''}
+              </span>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoTrackingLabel}</span>
+              <span class="font-mono font-medium truncate">{liveTypography.letterSpacing}</span>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoColorLabel}</span>
+              <span class="inline-flex items-center gap-1.5 font-mono font-medium truncate">
+                <span
+                  class="w-3 h-3 rounded-full border border-[#86868b] shrink-0"
+                  style={{ backgroundColor: liveTypography.colorCss }}
+                />
+                <span class="truncate">
+                  {liveTypography.colorHex}
+                  {liveTypography.colorOpacity !== undefined ? ` ${liveTypography.colorOpacity}%` : ''}
+                </span>
+              </span>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoAlignLabel} / {t.typoTransformLabel}</span>
+              <span class="font-mono font-medium truncate">
+                {liveTypography.textAlign}
+                {liveTypography.textTransform !== 'none' ? ` · ${liveTypography.textTransform}` : ''}
+              </span>
+            </div>
+            <div class="flex flex-col min-w-0">
+              <span class="text-[10px] zs-muted">{t.typoLengthLabel}</span>
+              <span class="font-mono font-medium truncate">
+                {liveTypography.charCount} {t.typoCharsUnit} · {liveTypography.wordCount}{' '}
+                {t.typoWordsUnit}
+              </span>
+            </div>
+          </div>
+
+          <div class="text-[10.5px] zs-muted flex items-center justify-between gap-2">
+            <span class="truncate">{t.typoClickToEditHint}</span>
+            <span class="font-mono text-[10px] shrink-0">T</span>
+          </div>
+        </div>
+      )}
+
       {/* 7. Persistent Numbered Pin Markers on Page (Expand on hover with instant Delete X) */}
       {renderedPinBadges.map((pin) => {
         if (!pin.visible) return null;
         const isPinHovered = hoveredPinId === pin.id;
+        const isResolved = pin.status === 'resolved';
         const isHigh = pin.severity === 'critical' || pin.severity === 'high';
         const baseLeft = Math.max(6, Math.min(window.innerWidth - 30, Math.round(pin.x - 12)));
         const baseTop = Math.max(6, Math.min(window.innerHeight - 32, Math.round(pin.y - 12)));
         const expandLeftward = baseLeft > window.innerWidth - 180;
+        const badgeBgClass = isResolved
+          ? 'bg-[#248a3d]/90'
+          : isHigh
+            ? 'bg-[#b64400]'
+            : 'bg-[#0071e3]';
 
         return (
           <div
@@ -1468,21 +1741,27 @@ export function HudApp() {
                 boxShadow: '0 3px 10px rgba(0,0,0,0.26)',
                 transition: 'all 140ms cubic-bezier(0.16, 1, 0.3, 1)',
               }}
-              class={`rounded-full border-[1.5px] border-white text-white text-[11px] font-semibold inline-flex items-center justify-center zs-anim-pin ${
-                isHigh ? 'bg-[#b64400]' : 'bg-[#0071e3]'
-              }`}
+              class={`rounded-full border-[1.5px] border-white text-white text-[11px] font-semibold inline-flex items-center justify-center zs-anim-pin ${badgeBgClass}`}
             >
               <button
                 type="button"
+                aria-label={isResolved ? `Resolved Pin #${pin.orderIndex}` : `Pin #${pin.orderIndex}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   chrome.runtime
                     .sendMessage({ type: 'ZSPECT_OPEN_SIDEPANEL' } satisfies ZSpectRuntimeMessage)
                     .catch(() => {});
                 }}
-                class="inline-flex items-center gap-1.5 bg-transparent border-none text-white p-0 cursor-pointer font-semibold text-[11px]"
+                class="inline-flex items-center gap-1 bg-transparent border-none text-white p-0 cursor-pointer font-semibold text-[11px]"
               >
-                <span>{pin.orderIndex}</span>
+                {isResolved ? (
+                  <>
+                    <Check size={12} strokeWidth={2.8} />
+                    {isPinHovered && <span>#{pin.orderIndex}</span>}
+                  </>
+                ) : (
+                  <span>{pin.orderIndex}</span>
+                )}
                 {isPinHovered && (
                   <span class="max-w-[108px] truncate font-medium opacity-95">
                     {(pin.note || pin.type).replace(/\s+/g, ' ')}

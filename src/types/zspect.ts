@@ -1,3 +1,9 @@
+import type {
+  SessionSheetsSyncConfig,
+  SyncConflictFieldItem,
+  SyncEventNotification,
+} from '@/core/google-sheets/types';
+
 export type PinType = 'bug' | 'ui-polish' | 'copy' | 'design-diff' | 'a11y' | 'visual-tweak';
 export type PinSeverity = 'critical' | 'high' | 'medium' | 'low';
 export type PinStatus = 'open' | 'in-progress' | 'resolved';
@@ -20,6 +26,7 @@ export interface SessionRecord {
   id: string;
   title: string;
   activeTabCollection: boolean;
+  sheetsSync?: SessionSheetsSyncConfig;
   createdAt: number;
   updatedAt: number;
 }
@@ -111,6 +118,9 @@ export interface PinRecord {
   severity: PinSeverity;
   status: PinStatus;
   note: string;
+  assignee?: string;
+  devNote?: string;
+  isUnpinned?: boolean;
   selectedText?: string;
   pageUrl: string;
   pageTitle: string;
@@ -129,7 +139,11 @@ export interface PinRecord {
   attachedRefIds: string[];
   croppedImageBlob?: Blob;
   fullViewportBlob?: Blob;
+  driveImageFileId?: string;
+  driveImageUrl?: string;
+  driveImagePublic?: boolean;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface MotionRules {
@@ -201,6 +215,7 @@ export type ZSpectRuntimeMessage =
       type: 'ZSPECT_DB_UPDATED';
       entity: 'pins' | 'references' | 'sessions';
       sessionId?: string;
+      fromSync?: boolean;
     }
   | {
       type: 'ZSPECT_SCROLL_TO_PIN';
@@ -230,6 +245,69 @@ export type ZSpectRuntimeMessage =
     }
   | {
       type: 'ZSPECT_CLEAR_PINS_FROM_HUD';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_GET_STATUS';
+      sessionId?: string;
+    }
+  | {
+      type: 'ZSPECT_SHEETS_SIGN_IN';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_SIGN_OUT';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_CREATE_AND_LINK';
+      sessionId: string;
+      locale?: 'en' | 'vi';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_OPEN_PICKER';
+      locale?: 'en' | 'vi';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_INSPECT_SPREADSHEET';
+      spreadsheetId: string;
+    }
+  | {
+      type: 'ZSPECT_SHEETS_LINK_EXISTING';
+      sessionId: string;
+      spreadsheetId: string;
+      sheetName: string;
+      createNewTab?: boolean;
+      locale?: 'en' | 'vi';
+    }
+  | {
+      type: 'ZSPECT_SHEETS_UNLINK';
+      sessionId: string;
+    }
+  | {
+      type: 'ZSPECT_SHEETS_UPDATE_OPTIONS';
+      sessionId: string;
+      autoSync?: boolean;
+      inlineThumbnails?: boolean;
+    }
+  | {
+      type: 'ZSPECT_SHEETS_SYNC_NOW';
+      sessionId: string;
+    }
+  | {
+      type: 'ZSPECT_SHEETS_RESTORE_CONFLICT';
+      sessionId: string;
+      pinId: string;
+      fields: SyncConflictFieldItem[];
+    }
+  | {
+      type: 'ZSPECT_SHEETS_UNDO_DELETE';
+      undoToken: string;
+    }
+  | {
+      type: 'ZSPECT_SYNC_STATE_UPDATED';
+      sessionId?: string;
+    }
+  | {
+      type: 'ZSPECT_SYNC_EVENT';
+      event: SyncEventNotification;
     };
 
 export type ProbeRequestMessage =

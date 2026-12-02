@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>ZSpect — Google Sheets Picker Bridge</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/zspect-logo.svg" />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --border: #e6e6e8;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --accent: #0071e3;
+      --danger: #b64400;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f0f11;
+        --card: #1c1c1f;
+        --border: #2c2c30;
+        --text: #f5f5f7;
+        --muted: #98989f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+    .logo {
+      width: 40px;
+      height: 40px;
+      margin: 0 auto 12px;
+      display: block;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.2px;
+    }
+    p {
+      margin: 0 0 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .status-err {
+      color: var(--danger);
+      font-weight: 500;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 34px;
+      padding: 0 16px;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      margin-left: 8px;
+    }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      margin: 8px auto 12px;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <span class="logo"><svg viewBox="0 0 512 512" fill="none" aria-hidden="true">
+  <rect x="16" y="16" width="480" height="480" rx="120" fill="#1d1d1f" stroke="#545458" stroke-width="14"/>
+  <path fill="#ffffff" d="M124 128H286V166H162V248H124V128Z"/>
+  <path fill="#ffffff" d="M124 290H162V346H214V384H124V290Z"/>
+  <path fill="#ffffff" d="M232 346H350V276H388V384H232V346Z"/>
+  <line x1="178" y1="330" x2="314" y2="194" stroke="#ffffff" stroke-width="40"/>
+  <circle cx="358" cy="158" r="34" fill="#0071e3"/>
+</svg></span>
+    <h1 id="title">ZSpect Google Sheets Picker</h1>
+    <div id="spinner" class="spinner hidden"></div>
+    <p id="message">This static client-side bridge lets the ZSpect Manifest V3 extension open Google Picker securely without sending OAuth tokens to any server.</p>
+    <div id="actions">
+      <a class="btn" href="../docs/google-sheets/">Read Sync Docs</a>
+      <a class="btn btn-ghost" href="../">ZSpect Home</a>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      var titleEl = document.getElementById('title');
+      var msgEl = document.getElementById('message');
+      var spinnerEl = document.getElementById('spinner');
+      var actionsEl = document.getElementById('actions');
+
+      var rawHash = window.location.hash ? window.location.hash.slice(1) : '';
+      var params = new URLSearchParams(rawHash);
+      var token = params.get('token') || '';
+      var apiKey = params.get('apiKey') || '';
+      var appId = params.get('appId') || '';
+      var state = params.get('state') || '';
+      var locale = params.get('locale') === 'vi' ? 'vi' : 'en';
+
+      // Immediately clear the hash so OAuth token never stays in address bar or history
+      if (rawHash && !params.has('zspect_result')) {
+        try {
+          window.history.replaceState(null, '', window.location.pathname);
+        } catch (_) {}
+      }
+
+      if (!token || !state) {
+        return;
+      }
+
+      actionsEl.classList.add('hidden');
+      spinnerEl.classList.remove('hidden');
+      titleEl.textContent = locale === 'vi' ? 'Đang mở Google Picker...' : 'Opening Google Picker...';
+      msgEl.textContent = locale === 'vi'
+        ? 'Chọn Google Sheet bạn muốn đồng bộ 2 chiều với ZSpect.'
+        : 'Select the Google Spreadsheet you want to sync 2-way with ZSpect.';
+
+      function emitResult(payload) {
+        spinnerEl.classList.add('hidden');
+        try {
+          window.location.hash = 'zspect_result=' + encodeURIComponent(JSON.stringify(payload));
+        } catch (_) {}
+      }
+
+      function showError(errMessage) {
+        titleEl.textContent = locale === 'vi' ? 'Không thể mở Google Picker' : 'Could not open Google Picker';
+        msgEl.className = 'status-err';
+        msgEl.textContent = errMessage;
+        emitResult({ state: state, status: 'error', message: errMessage });
+      }
+
+      function openPicker() {
+        try {
+          var view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS)
+            .setMimeTypes('application/vnd.google-apps.spreadsheet')
+            .setMode(google.picker.DocsViewMode.LIST);
+
+          var builder = new google.picker.PickerBuilder()
+            .addView(view)
+            .setOAuthToken(token)
+            .setOrigin(window.location.origin)
+            .setLocale(locale)
+            .setTitle(
+              locale === 'vi'
+                ? 'Chọn Google Sheet để liên kết với ZSpect'
+                : 'Select a Google Sheet to link with ZSpect'
+            )
+            .setCallback(function (data) {
+              if (!data || !data.action) return;
+              if (data.action === google.picker.Action.PICKED) {
+                var doc = data.docs && data.docs[0];
+                if (!doc || !doc.id) {
+                  showError('No spreadsheet selected.');
+                  return;
+                }
+                titleEl.textContent = locale === 'vi' ? 'Đã chọn bảng tính!' : 'Spreadsheet selected!';
+                msgEl.textContent = (doc.name || doc.id) + (locale === 'vi'
+                  ? ' — Đang quay lại ZSpect...'
+                  : ' — Returning to ZSpect...');
+                emitResult({
+                  state: state,
+                  status: 'picked',
+                  fileId: doc.id,
+                  fileName: doc.name || 'Untitled Spreadsheet',
+                  url: doc.url || ''
+                });
+              } else if (data.action === google.picker.Action.CANCEL) {
+                titleEl.textContent = locale === 'vi' ? 'Đã hủy chọn' : 'Selection cancelled';
+                msgEl.textContent = locale === 'vi'
+                  ? 'Bạn có thể đóng cửa sổ này.'
+                  : 'You can close this window.';
+                emitResult({ state: state, status: 'cancelled' });
+              }
+            });
+
+          if (apiKey) builder.setDeveloperKey(apiKey);
+          if (appId) builder.setAppId(appId);
+
+          var picker = builder.build();
+          picker.setVisible(true);
+        } catch (err) {
+          showError(err && err.message ? err.message : String(err));
+        }
+      }
+
+      var script = document.createElement('script');
+      script.src = 'https://apis.google.com/js/api.js';
+      script.async = true;
+      script.onload = function () {
+        if (!window.gapi || !window.gapi.load) {
+          showError('Google API loader unavailable.');
+          return;
+        }
+        window.gapi.load('picker', {
+          callback: openPicker,
+          onerror: function () {
+            showError('Failed to load Google Picker library.');
+          }
+        });
+      };
+      script.onerror = function () {
+        showError('Failed to load https://apis.google.com/js/api.js. Check network or content blockers.');
+      };
+      document.head.appendChild(script);
+    })();
+  </script>
+</body>
+</html>
