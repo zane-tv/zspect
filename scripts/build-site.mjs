@@ -1289,8 +1289,14 @@ const pickerBridgeHtml = `<!doctype html>
 
       function emitResult(payload) {
         spinnerEl.classList.add('hidden');
+        var serialized = JSON.stringify(payload);
         try {
-          window.location.hash = 'zspect_result=' + encodeURIComponent(JSON.stringify(payload));
+          document.documentElement.setAttribute('data-zspect-result', serialized);
+        } catch (_) {}
+        try {
+          var nextHash = 'zspect_result=' + encodeURIComponent(serialized);
+          window.history.replaceState(null, '', window.location.pathname + '#' + nextHash);
+          window.location.hash = nextHash;
         } catch (_) {}
       }
 

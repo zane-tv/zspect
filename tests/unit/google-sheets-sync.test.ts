@@ -11,7 +11,11 @@ import {
 import { extractAppIdFromClientId } from '@/core/google-sheets/config';
 import { parseStartRowFromA1Range } from '@/core/google-sheets/google-api';
 import { computeThreeWaySyncPlan } from '@/core/google-sheets/merge-engine';
-import { buildPickerBridgeUrl, parsePickerResultHash } from '@/core/google-sheets/picker';
+import {
+  buildPickerBridgeUrl,
+  parsePickerDomSnapshot,
+  parsePickerResultHash,
+} from '@/core/google-sheets/picker';
 import {
   buildScreenshotFormula,
   colIndexToA1,
@@ -198,6 +202,44 @@ describe('Google OAuth, Config & MV3 Picker Bridge helpers', () => {
       'picker-state-1',
     );
     expect(indexHtmlVariant).toEqual({ ok: true, result: { status: 'cancelled' } });
+
+    // DOM snapshot fallback parses data-zspect-result when URL hash is absent, while rejecting spoofed origins
+    const fromDataset = parsePickerDomSnapshot(
+      {
+        href: 'https://zane-tv.github.io/zspect/picker/',
+        datasetResult: JSON.stringify({
+          state: 'picker-state-1',
+          status: 'picked',
+          fileId: 'sheet_dataset_99',
+          fileName: 'ZSpect — Session QA',
+        }),
+      },
+      bridgeBase,
+      'picker-state-1',
+    );
+    expect(fromDataset).toEqual({
+      ok: true,
+      result: {
+        status: 'picked',
+        fileId: 'sheet_dataset_99',
+        fileName: 'ZSpect — Session QA',
+        url: undefined,
+      },
+    });
+
+    const spoofedDataset = parsePickerDomSnapshot(
+      {
+        href: 'https://evil.example/zspect/picker/',
+        datasetResult: JSON.stringify({
+          state: 'picker-state-1',
+          status: 'picked',
+          fileId: 'evil_99',
+        }),
+      },
+      bridgeBase,
+      'picker-state-1',
+    );
+    expect(spoofedDataset).toBeNull();
   });
 });
 

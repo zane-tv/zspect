@@ -34,31 +34,10 @@ function normalizeBridgePathname(pathname: string): string {
   return pathname.replace(/\/index\.html$/i, '').replace(/\/+$/, '') || '/';
 }
 
-export function parsePickerResultHash(
-  tabUrl: string,
-  bridgeBaseUrl: string,
+function parsePickerPayloadJson(
+  rawPayload: string,
   expectedState: string,
-): ({ ok: true; result: PickerBridgeResult } | { ok: false; error: string }) | null {
-  let tabParsed: URL;
-  let baseParsed: URL;
-  try {
-    tabParsed = new URL(tabUrl);
-    baseParsed = new URL(bridgeBaseUrl);
-  } catch {
-    return null;
-  }
-
-  if (tabParsed.origin !== baseParsed.origin) return null;
-  if (normalizeBridgePathname(tabParsed.pathname) !== normalizeBridgePathname(baseParsed.pathname)) {
-    return null;
-  }
-
-  const hash = tabParsed.hash.startsWith('#') ? tabParsed.hash.slice(1) : tabParsed.hash;
-  if (!hash) return null;
-  const params = new URLSearchParams(hash);
-  const rawPayload = params.get('zspect_result');
-  if (!rawPayload) return null;
-
+): { ok: true; result: PickerBridgeResult } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(rawPayload) as {
       state?: string;
@@ -99,6 +78,57 @@ export function parsePickerResultHash(
   }
 }
 
+function isSameBridgePage(candidateUrl: string, bridgeBaseUrl: string): URL | null {
+  let tabParsed: URL;
+  let baseParsed: URL;
+  try {
+    tabParsed = new URL(candidateUrl);
+    baseParsed = new URL(bridgeBaseUrl);
+  } catch {
+    return null;
+  }
+
+  if (tabParsed.origin !== baseParsed.origin) return null;
+  if (normalizeBridgePathname(tabParsed.pathname) !== normalizeBridgePathname(baseParsed.pathname)) {
+    return null;
+  }
+  return tabParsed;
+}
+
+export function parsePickerResultHash(
+  tabUrl: string,
+  bridgeBaseUrl: string,
+  expectedState: string,
+): ({ ok: true; result: PickerBridgeResult } | { ok: false; error: string }) | null {
+  const tabParsed = isSameBridgePage(tabUrl, bridgeBaseUrl);
+  if (!tabParsed) return null;
+
+  const hash = tabParsed.hash.startsWith('#') ? tabParsed.hash.slice(1) : tabParsed.hash;
+  if (!hash) return null;
+  const params = new URLSearchParams(hash);
+  const rawPayload = params.get('zspect_result');
+  if (!rawPayload) return null;
+
+  return parsePickerPayloadJson(rawPayload, expectedState);
+}
+
+export function parsePickerDomSnapshot(
+  snapshot: { href?: string; datasetResult?: string } | null | undefined,
+  bridgeBaseUrl: string,
+  expectedState: string,
+): ({ ok: true; result: PickerBridgeResult } | { ok: false; error: string }) | null {
+  if (!snapshot?.href) return null;
+  if (!isSameBridgePage(snapshot.href, bridgeBaseUrl)) return null;
+
+  const fromHash = parsePickerResultHash(snapshot.href, bridgeBaseUrl, expectedState);
+  if (fromHash) return fromHash;
+
+  if (snapshot.datasetResult && snapshot.datasetResult.trim()) {
+    return parsePickerPayloadJson(snapshot.datasetResult, expectedState);
+  }
+  return null;
+}
+
 export async function openGoogleSpreadsheetPicker(
   accessToken: string,
   locale: 'en' | 'vi' = 'en',
@@ -135,10 +165,12 @@ export async function openGoogleSpreadsheetPicker(
 
   return new Promise<PickerBridgeResult>((resolve, reject) => {
     let settled = false;
+    let pollInFlight = false;
 
     const cleanup = () => {
-      chrome.tabs.onUpdated.removeListener(onTabUpdated);
-      chrome.windows.onRemoved.removeListener(onWindowRemoved);
+      chrome.tabs?.onUpdated?.removeListener(onTabUpdated);
+      chrome.windows?.onRemoved?.removeListener(onWindowRemoved);
+      clearInterval(pollTimer);
       clearTimeout(timeoutId);
     };
 
@@ -152,23 +184,27 @@ export async function openGoogleSpreadsheetPicker(
       cb();
     };
 
-    const onTabUpdated = (
-      tabId: number,
-      changeInfo: chrome.tabs.TabChangeInfo,
-      tab: chrome.tabs.Tab,
-    ) => {
-      if (tabId !== popupTabId) return;
-      const candidateUrl = changeInfo.url || tab.url;
-      if (!candidateUrl) return;
-
-      const parsed = parsePickerResultHash(candidateUrl, config.pickerBridgeUrl, state);
-      if (!parsed) return;
-
+    const handleParsed = (
+      parsed: ({ ok: true; result: PickerBridgeResult } | { ok: false; error: string }) | null,
+    ): boolean => {
+      if (!parsed) return false;
       if (parsed.ok) {
         finish(() => resolve(parsed.result), true);
       } else {
         finish(() => reject(new Error(parsed.error)), true);
       }
+      return true;
+    };
+
+    const onTabUpdated = (
+      tabId: number,
+      changeInfo: chrome.tabs.TabChangeInfo,
+      tab: chrome.tabs.Tab,
+    ) => {
+      if (settled || tabId !== popupTabId) return;
+      const candidateUrl = changeInfo.url || tab.url;
+      if (!candidateUrl) return;
+      handleParsed(parsePickerResultHash(candidateUrl, config.pickerBridgeUrl, state));
     };
 
     const onWindowRemoved = (windowId: number) => {
@@ -176,21 +212,60 @@ export async function openGoogleSpreadsheetPicker(
       finish(() => resolve({ status: 'cancelled' }), false);
     };
 
+    const pollPopup = async () => {
+      if (settled || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        if (chrome.tabs?.get) {
+          let tab: chrome.tabs.Tab | undefined;
+          try {
+            tab = await chrome.tabs.get(popupTabId);
+          } catch {
+            // Popup tab/window was closed before onWindowRemoved arrived
+            finish(() => resolve({ status: 'cancelled' }), false);
+            return;
+          }
+          if (tab?.url && handleParsed(parsePickerResultHash(tab.url, config.pickerBridgeUrl, state))) {
+            return;
+          }
+        }
+
+        // Reliable MV3 fallback: Chromium does not always fire chrome.tabs.onUpdated for
+        // same-document location.hash mutations inside popups, so read location.href and
+        // data-zspect-result directly from the bridge tab while keeping the SW awake.
+        if (chrome.scripting?.executeScript) {
+          try {
+            const injected = await chrome.scripting.executeScript({
+              target: { tabId: popupTabId },
+              func: () => ({
+                href: window.location.href,
+                datasetResult: document.documentElement?.getAttribute('data-zspect-result') || '',
+              }),
+            });
+            const snapshot = injected?.[0]?.result as
+              | { href?: string; datasetResult?: string }
+              | undefined;
+            handleParsed(parsePickerDomSnapshot(snapshot, config.pickerBridgeUrl, state));
+          } catch {
+            // Tab may still be loading or navigating; retry on next poll tick
+          }
+        }
+      } finally {
+        pollInFlight = false;
+      }
+    };
+
     const timeoutId = setTimeout(() => {
       finish(() => reject(new Error('Google Picker timed out. Please try again.')), true);
     }, 5 * 60 * 1000);
 
-    chrome.tabs.onUpdated.addListener(onTabUpdated);
-    chrome.windows.onRemoved.addListener(onWindowRemoved);
+    chrome.tabs?.onUpdated?.addListener(onTabUpdated);
+    chrome.windows?.onRemoved?.addListener(onWindowRemoved);
+    const pollTimer = setInterval(() => {
+      void pollPopup();
+    }, 350);
 
-    // Check current tab URL immediately in case the bridge emitted a result before listener attached
-    chrome.tabs
-      .get(popupTabId)
-      .then((tab) => {
-        if (tab?.url) {
-          onTabUpdated(popupTabId, { url: tab.url }, tab);
-        }
-      })
-      .catch(() => {});
+    // Run one immediate check in case result was emitted before listeners attached
+    void pollPopup();
   });
 }
