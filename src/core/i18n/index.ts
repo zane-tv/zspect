@@ -188,7 +188,7 @@ export const DICTIONARY = {
     sheetsAutoSyncLabel: 'Realtime Auto-Sync',
     sheetsInlineThumbnailsLabel: 'Show inline thumbnails (=IMAGE)',
     sheetsInlineThumbnailsHint:
-      'Default is Private (=HYPERLINK). Turning this on grants anyone-with-link view access to uploaded PNGs so Sheets can render thumbnails.',
+      'Enabled by default (grants anyone-with-link view access so Sheets renders thumbnails). Turn off to keep PNGs Private (=HYPERLINK) and revoke link sharing.',
     sheetsStatusSynced: 'Live',
     sheetsStatusSyncing: 'Syncing...',
     sheetsStatusOffline: 'Offline',
@@ -390,7 +390,7 @@ export const DICTIONARY = {
     sheetsAutoSyncLabel: 'Tự động Sync Realtime',
     sheetsInlineThumbnailsLabel: 'Hiện ảnh thu nhỏ trong ô (=IMAGE)',
     sheetsInlineThumbnailsHint:
-      'Mặc định là Riêng tư (=HYPERLINK). Bật mục này sẽ cấp quyền xem qua liên kết cho file ảnh để Google Sheets hiển thị thumbnail.',
+      'Mặc định bật (cấp quyền xem qua liên kết cho file ảnh để Google Sheets hiển thị thumbnail). Tắt mục này để chuyển về Riêng tư (=HYPERLINK) và thu hồi chia sẻ.',
     sheetsStatusSynced: 'Live',
     sheetsStatusSyncing: 'Đang sync...',
     sheetsStatusOffline: 'Ngoại tuyến',

@@ -1,6 +1,6 @@
 {
   "name": "zspect",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "MIT",
   "description": "ZSpect — Universal Zero-Install Visual Inspector, Cross-Site @ref Vault, VisBug Diff Tools & AI/QA Exporter (.md / .xlsx)",
   "author": {

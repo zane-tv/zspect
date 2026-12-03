@@ -11,7 +11,7 @@ export default defineConfig({
     short_name: 'ZSpect',
     description:
       'Zero-install UI inspector: Framework X-Ray, @ref Vault, VisBug Diffs, 30s Bug Capsule & .xlsx/.md AI Exports.',
-    version: '1.0.0',
+    version: '1.1.0',
     homepage_url: 'https://github.com/zane-tv/zspect',
     permissions: [
       'activeTab',
